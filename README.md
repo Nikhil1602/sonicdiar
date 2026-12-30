@@ -1,86 +1,188 @@
-# SonicDiar
+<p align="center">
+  <img src="docs/images/banner.png" width="880" alt="SonicDiar. Records both sides of a meeting and writes down what was said and who said it. On the device, in 15 languages.">
+</p>
 
-[![ci](https://github.com/Nikhil1602/sonicdiar/actions/workflows/ci.yml/badge.svg)](https://github.com/Nikhil1602/sonicdiar/actions/workflows/ci.yml)
+<p align="center">
+  <a href="https://github.com/Nikhil1602/sonicdiar/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Nikhil1602/sonicdiar/ci.yml?branch=main&style=flat-square&label=CI" alt="CI status"></a>
+  <a href="https://github.com/Nikhil1602/sonicdiar/releases"><img src="https://img.shields.io/github/v/release/Nikhil1602/sonicdiar?style=flat-square&label=release&filter=v*" alt="Latest release"></a>
+  <a href="#licence"><img src="https://img.shields.io/badge/licence-MIT%20or%20Apache--2.0-3b6fd9?style=flat-square" alt="Licence: MIT or Apache-2.0"></a>
+  <img src="https://img.shields.io/badge/Rust-1.94-b7410e?style=flat-square&logo=rust&logoColor=white" alt="Rust 1.94">
+  <br>
+  <img src="https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-0e1a33?style=flat-square" alt="Platforms: Windows, macOS, Linux">
+  <img src="https://img.shields.io/badge/SDK-Rust%20%7C%20C%20%7C%20Python%20%7C%20Node.js-0e1a33?style=flat-square" alt="SDK: Rust, C, Python, Node.js">
+  <img src="https://img.shields.io/badge/languages-15-257de0?style=flat-square" alt="15 languages">
+  <img src="https://img.shields.io/badge/runs-on%20the%20device-1f8a4c?style=flat-square" alt="Runs on the device">
+</p>
 
-A standalone, cross-platform audio engine for meeting capture, exposed as a reusable SDK:
-- simultaneous microphone and system audio;
-- echo cancellation, noise suppression, AGC and VAD;
-- streaming transcription in **15 languages**, with **Auto** language detection as the default: English, Chinese, Spanish, French and 11 Indian languages (Bengali, Gujarati, Hindi, Kannada, Malayalam, Marathi, Punjabi, Tamil, Telugu, Odia, Urdu);
-- speaker diarization: who spoke when, live on transcripts, with mic and system audio diarized separately.
+<p align="center">
+  <a href="#what-it-does">What it does</a> ·
+  <a href="#measured-performance">Performance</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#platform-support">Platforms</a> ·
+  <a href="#build-from-source">Build</a> ·
+  <a href="#documentation">Docs</a>
+</p>
 
+**SonicDiar is an audio engine for meeting capture, packaged as an SDK.** It records the microphone and the computer's own audio as two aligned streams, removes the echo between them, and produces a live transcript with speaker labels. Audio and transcripts stay on the machine.
 
-## Status
+It is written in Rust and has the same API in Rust, C, Python and Node.js.
 
-**M0–M4 are done and validated on real hardware**, each with documented open items:
-- Windows mic and system capture, echo cancellation, AGC, VAD and drift-corrected alignment;
-- a compressed, crash-safe journal;
-- live transcription with partial and final results in 15 languages;
-- live speaker labels on transcripts.
+> **Status: 0.1.0.** Windows is validated on real hardware. Linux and macOS capture pass end-to-end tests in CI on virtual devices and still need a run on real hardware. See [Project status](#project-status).
 
-**M6:** Linux capture works on PulseAudio and PipeWire and is validated in CI with virtual devices; a run on real Linux hardware is still open.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/test-page-dark.png">
+    <img src="docs/images/test-page-light.png" width="880" alt="The SonicDiar test page during a recording: a live transcript in English and Hindi with speaker labels, level meters, a speakers list and per-source health numbers">
+  </picture>
+</p>
 
-**M7:** macOS capture (microphone, and system audio through a Core Audio process tap on macOS 14.2+) is validated in CI on macOS 14 and 15 with virtual devices; a run on a real Mac is still open.
+<p align="center"><em>The bundled test page, <code>sonicdiar-ui</code>, during a session. The conversation is sample data.</em></p>
 
-**M8:** the SDK ships for Rust, C, Python and Node.js as GitHub Releases ([guide](docs/sdk.md)).
+## What it does
 
-| Milestone | Scope | State |
+- **Captures both sides of a meeting.** The microphone and the system audio are recorded as separate, time-aligned sources. Capture follows the default device and recovers when a device is unplugged.
+- **Keeps the recording safe.** Audio goes to a crash-safe, lossless journal on disk. Replaying a journal reproduces the live output bit for bit.
+- **Cleans the audio.** Echo cancellation, gain control and voice detection run before recognition. Noise suppression is available and off by default.
+- **Transcribes live in 15 languages.** English, Chinese, Spanish, French and 11 Indian languages, with automatic language detection and partial text while someone is still speaking.
+- **Labels the speakers.** Each transcript gets a speaker per source. A transcript is split where the speaker changes, overlapping speech is marked, and labels keep their ids when they are corrected later.
+- **Fits into an app.** One configuration and one stream of JSON events in Rust, C, Python and Node.js.
+
+## Measured performance
+
+Every number here was measured, and each report describes the method and what is still open. The test machine was a Windows 11 laptop with a Core i5-12450HX, 12 GB of RAM and an RTX 2050 (4 GB) used through Vulkan. The measurements date from October 2026.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/key-numbers-dark.png">
+    <img src="docs/images/key-numbers-light.png" width="880" alt="Key numbers: 0 audio frames dropped in a 4-hour recording; 32 MB of memory while recording; 0.5 s to live partial text; 1.8 s to final text after speech ends; 99.2% of clips in the right language; 16% speaker labelling error">
+  </picture>
+</p>
+
+| Area | Result | Report |
 |---|---|---|
-| M0 | Core types, host clock, drift estimation, real-time ring buffer, crash-safe journal, CLI, CI | **done** ([report](docs/m0-report.md)) |
-| M1 | Windows capture (WASAPI mic + loopback, devices, hot-plug, default-follow, recording engine) | **done, with open items** ([report](docs/m1-report.md)) |
-| M2 | AEC3 / NS / AGC2 / VAD, drift-corrected mic/system alignment, journal compression | **done, with open items** ([report](docs/m2-report.md)) |
-| M2.5 | Hardening: silence-fill cap, stall watchdog, disk tiers, echo-state flag, session limit, 4 h soak | **done, with open items** ([report](docs/m2.5-report.md)) |
-| M3 | Streaming ASR: Whisper (en/zh/es/fr) + IndicConformer (11 Indian languages), two-stage Auto language ID, word LM, numbers as digits, mic-bleed dedupe | **done, with open items** ([report](docs/m3-report.md)) |
-| M4 | Diarization: WeSpeaker + average-linkage clustering, pyannote segmentation for speech and overlap, live labels with re-clustering and stable ids | **done, with open items** ([report](docs/m4-report.md)) |
-| M5 | Multilingual and code-switching | **mostly pulled into M3**; remaining items are in the M3 report |
-| M6 | Linux capture (one backend on the PulseAudio API for PulseAudio and PipeWire), CI end-to-end with virtual devices on both servers | **done in CI; real hardware open** ([report](docs/m6-report.md)) |
-| M7 | macOS capture (Core Audio mic, process tap for system audio on macOS 14.2+), CI end-to-end on macOS 14 and 15 with virtual devices | **done in CI; a real Mac is open** ([report](docs/m7-report.md)) |
-| M8 | SDK: Rust API, C library, Python and Node.js bindings, release workflow (wheels, npm package, licence report, SBOM, attestations) | **done** ([report](docs/m8-report.md), [guide](docs/sdk.md)) |
+| Capture, 4-hour run | 0 frames dropped and 0 journal gaps on both sources; 7 device restarts per source, all recovered; 9% of one CPU core | [M2.5](docs/m2.5-report.md) |
+| Crash recovery | The process was killed after about 30 minutes; the journal recovered 1,794.7 s per source with no gaps | [M2.5](docs/m2.5-report.md) |
+| Voice detection | Frame F1 of 0.976 on clean speech and 0.950 at 0 dB signal-to-noise | [M2](docs/m2-report.md) |
+| Live latency | Partial text after 0.5 s (median) and 2.1 s (95th percentile); final text 1.8 s and 3.1 s after speech ends | [M3](docs/m3-report.md) |
+| Language detection | Right on 99.2% of single clips, and 97–100% of the time for every language in simulated meetings | [M3](docs/m3-report.md) |
+| Speaker labels, offline | 15–16% diarization error on AMI meetings, against 40.5% for a plain baseline | [M4](docs/m4-report.md) |
+| Speaker labels, live | Wrong speaker on 6.9% of transcribed speech as first shown, and 5.6% after re-clustering | [M4](docs/m4-report.md) |
 
-The plan from M2.5 on, including the cross-platform backend contract and the test strategy, is in [docs/roadmap.md](docs/roadmap.md).
+### Speed
 
-## Using it as a library
+Compute time divided by audio time. A value below 1 keeps up with live speech.
 
-Download a release from the repository's **Releases** page (C library, Python wheel or npm
-package), then:
+| Stage | Hardware | Compute ÷ audio | Keeps up live |
+|---|---|---|---|
+| Voice detection | CPU, one thread per stream | 0.004 | Yes |
+| Speaker labels | CPU | 0.02–0.03 | Yes |
+| IndicConformer-600M | CPU, 8 threads | 0.08–0.10 | Yes |
+| Whisper small | CPU, 12 threads | 0.35 | Yes |
+| Whisper large-v3-turbo q5 | CPU, 12 threads | 2.2–3.1 | No. Use a GPU build, or Whisper small |
+
+Sources: [M2](docs/m2-report.md), [M3](docs/m3-report.md), [M4](docs/m4-report.md) and [Whisper on a CPU](docs/asr-speed.md).
+
+### Accuracy by language
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/error-rate-dark.png">
+    <img src="docs/images/error-rate-light.png" width="880" alt="Word error rate by language on the FLEURS test set: Spanish 3.2%, English 4.5%, French 6.0%, Hindi 6.8%, Chinese 8.2% per character, Punjabi 11.0%, Bengali 13.6%, Urdu 14.8%, Kannada 15.3%, Gujarati 16.8%, Odia 17.7%, Marathi 18.3%, Telugu 18.6%, Malayalam 20.2%, Tamil 30.8%">
+  </picture>
+</p>
+
+- **Two engines, one router.** Whisper handles English, Chinese, Spanish and French. IndicConformer handles the 11 Indian languages, where Whisper scored 32.5% on Hindi and 84.5–116.5% on five others.
+- **Tamil looks worse than it is.** 4 of its 100 test clips contain the sentence read several times, and every extra reading counts as an error.
+- **Word error overstates errors in languages that join words.** Character error is 2.9–5.4% for ten of the Indian languages and 14.6% for Tamil.
+
+Details are in the [M3 report](docs/m3-report.md).
+
+## Quick start
+
+Download a release from the [Releases page](https://github.com/Nikhil1602/sonicdiar/releases): the C library, the Python wheel or the npm package.
 
 ```python
 import sonicdiar as sd
 
 sd.fetch_models("models", "core")                 # once: voice detection (~50 MB)
 sd.fetch_models("models", only="whisper-small")   # for transcription (~490 MB)
-with sd.Session({"transcription": {"whisper_model": "ggml-small.bin"}}) as s:
-    for event in s.events(seconds=60):
+
+config = {"transcription": {"whisper_model": "ggml-small.bin"}}
+with sd.Session(config) as session:
+    for event in session.events(seconds=60):
         if event["type"] == "final":
-            print(event["source"], event["text"])
+            print(f'{event["source"]} {event["speaker"] or ""}: {event["text"]}')
+print(session.summary)
 ```
 
-Node.js, C and Rust work the same way, with the same configuration and events. The guide is [docs/sdk.md](docs/sdk.md).
+<details>
+<summary><b>Node.js</b></summary>
 
-## Transcription at a glance (M3)
+```js
+const sd = require('sonicdiar');
+await sd.fetchModels('models', 'core');
+const session = new sd.Session({ transcription: { whisper_model: 'ggml-small.bin' } });
+for await (const e of session.events({ seconds: 60 })) if (e.type === 'final') console.log(e.text);
+```
 
-| | |
-|---|---|
-| English, Chinese, Spanish, French | Whisper large-v3-turbo q5 (whisper.cpp; GPU through Vulkan, or CPU). WER 3–8% on FLEURS |
-| 11 Indian languages | IndicConformer-600M (ONNX Runtime, CPU) with a word trigram LM per language. WER 6.8% (Hindi) to 20.2%; CER 2.9–5.4%, Tamil 14.6% |
-| Auto (default) | Whisper language ID, then IndicConformer within the Indian languages, plus a per-meeting language memory. 99.2% per clip, 97–100% per meeting |
-| Latency (live) | final text 1.8 s after speech ends (p50), partials 0.5 s (p50) |
-| Output conventions | Urdu speech in Auto is written in Hindi script (choose Urdu for Urdu script). English words inside Indian speech are written in that language's script. Spoken numbers become digits in 10 Indian languages (all but Kannada) |
+</details>
 
-All transcription models and data are MIT, CC0, Unicode or Apache-2.0 licensed; details in [docs/m3-report.md](docs/m3-report.md).
+<details>
+<summary><b>Rust</b></summary>
 
-## Diarization at a glance (M4)
+```rust
+use sonicdiar::{Config, Session, models};
+models::fetch("models".as_ref(), "core", None, &mut |_| {})?;
+let mut session = Session::start(Config::from_json(r#"{"transcription": null}"#)?)?;
+while let Some(event) = session.next_event(std::time::Duration::from_secs(1)) { /* ... */ }
+let summary = session.stop()?;
+```
 
-| | |
-|---|---|
-| Offline | DER 15–16% on AMI meetings (0.25 s collar, overlap scored); speaker confusion about 4% |
-| Live | each final transcript gets a speaker (S1, S2, … per source) when it is transcribed; re-clustering every 60 s emits revisions with stable ids; confusion on transcribed speech 5.6% |
-| In the text | a final is split where the speaker changes (word timings), and overlapped speech is marked with the second speaker; on AMI with Whisper this lowers DER from 31.2% to 26.0% |
-| Cost | about 0.03× real time on the CPU |
-| Models | WeSpeaker ResNet34-LM speaker embeddings (**CC BY 4.0, attribution: WeSpeaker / VoxCeleb**); pyannote segmentation-3.0 (MIT, © CNRS) |
+</details>
 
-Details in [docs/m4-report.md](docs/m4-report.md).
+<details>
+<summary><b>C</b></summary>
 
-## Layout
+```c
+#include "sonicdiar.h"
+sd_models_fetch("models", "core", NULL, NULL, NULL);
+sd_session *s;
+if (sd_session_start("{\"transcription\": {\"whisper_model\": \"ggml-small.bin\"}}", &s) != SD_OK) {
+    char *e = sd_last_error(); fprintf(stderr, "%s\n", e); sd_string_free(e); return 1;
+}
+char *ev;
+while (running) {
+    if (sd_session_next_event(s, 200, &ev) == SD_OK && ev) { handle(ev); sd_string_free(ev); }
+}
+char *summary;
+sd_session_stop(s, &summary);
+while (sd_session_next_event(s, 0, &ev) == SD_OK && ev) { handle(ev); sd_string_free(ev); }
+sd_string_free(summary);
+sd_session_free(s);
+```
+
+</details>
+
+**Which model to pick.** Without a GPU, use Whisper `small`: it runs at 0.35× real time on a laptop CPU. The default, large-v3-turbo, needs a GPU build to keep up.
+
+**Trying it without writing code.** `sonicdiar-ui` opens the test page shown above, with start, pause, resume and stop, the settings and the live transcript. See [Trying the SDK in the browser](#trying-the-sdk-in-the-browser).
+
+The full guide, with every setting and event, is [docs/sdk.md](docs/sdk.md).
+
+## How it works
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/pipeline-dark.png">
+    <img src="docs/images/pipeline-light.png" width="880" alt="Two paths. Recording path: capture, then a lock-free ring buffer, then a crash-safe journal on disk. Live path: a copy of every block goes to processing, then speech recognition, then speaker labels, then events for the app.">
+  </picture>
+</p>
+
+The parts above capture are the same on every operating system. Each OS implements one capture backend against a shared contract: 48 kHz float audio, a host timestamp on every packet, and a real-time callback that never blocks.
+
+<details>
+<summary><b>Repository layout</b></summary>
 
 ```
 crates/sd-core      types, host clock, drift estimator, timeline aligner, lock-free audio ring
@@ -108,7 +210,30 @@ models/             manifest and lock files of pinned (sha256) models and ONNX R
 docs/               architecture proposal, roadmap, milestone reports
 ```
 
-## Build and test
+</details>
+
+## Platform support
+
+| | Windows | macOS | Linux |
+|---|---|---|---|
+| Code builds and tests pass | verified locally (Windows 11 x64) and in CI | verified in CI (`macos-latest`) | verified in CI (`ubuntu-latest`) |
+| Audio capture | WASAPI mic + loopback, validated on real hardware | Core Audio mic + process tap (macOS 14.2+): validated in CI with virtual devices; a real Mac not yet tested | PulseAudio API (PulseAudio or PipeWire): validated in CI with virtual devices; real hardware not yet tested |
+| Transcription | validated on real hardware (Whisper on Vulkan GPU or CPU; IndicConformer on CPU) | builds; not validated | builds; not validated |
+| Diarization | validated (AMI and a live session) | builds; not validated | builds; not validated |
+
+## Languages
+
+| Engine | Languages |
+|---|---|
+| Whisper large-v3-turbo (whisper.cpp; GPU through Vulkan, or CPU) | English, Chinese, Spanish, French |
+| IndicConformer-600M (ONNX Runtime, CPU) with a word language model per language | Bengali, Gujarati, Hindi, Kannada, Malayalam, Marathi, Punjabi, Tamil, Telugu, Odia, Urdu |
+
+- **Auto is the default.** Whisper identifies the language first, then IndicConformer decides within the Indian languages. A per-meeting language memory steadies the choice.
+- **Urdu speech in Auto is written in Hindi script.** Choose Urdu to get Urdu script.
+- **English words inside Indian speech are written in that language's script.**
+- **Spoken numbers become digits** in 10 Indian languages (all but Kannada).
+
+## Build from source
 
 Requires Rust 1.94 (pinned in `rust-toolchain.toml`).
 
@@ -269,15 +394,62 @@ cargo run --release -p sdctl -- loopback-test
 
 `loopback-test` plays about 8 s of quiet noise through the default speakers and verifies the system-audio capture of it.
 
-## Platform support
+## Project status
 
-| | Windows | macOS | Linux |
-|---|---|---|---|
-| Code builds and tests pass | verified locally (Windows 11 x64) and in CI | verified in CI (`macos-latest`) | verified in CI (`ubuntu-latest`) |
-| Audio capture | WASAPI mic + loopback, validated on real hardware | Core Audio mic + process tap (macOS 14.2+): validated in CI with virtual devices; a real Mac not yet tested | PulseAudio API (PulseAudio or PipeWire): validated in CI with virtual devices; real hardware not yet tested |
-| Transcription | validated on real hardware (Whisper on Vulkan GPU or CPU; IndicConformer on CPU) | builds; not validated | builds; not validated |
-| Diarization | validated (AMI and a live session) | builds; not validated | builds; not validated |
+SonicDiar is at version 0.1.0. Each milestone ended with a report giving the measured numbers, the open items and anything not verified.
+
+<details>
+<summary><b>Milestones</b></summary>
+
+| Milestone | Scope | State |
+|---|---|---|
+| M0 | Core types, host clock, drift estimation, real-time ring buffer, crash-safe journal, CLI, CI | **done** ([report](docs/m0-report.md)) |
+| M1 | Windows capture (WASAPI mic + loopback, devices, hot-plug, default-follow, recording engine) | **done, with open items** ([report](docs/m1-report.md)) |
+| M2 | AEC3 / NS / AGC2 / VAD, drift-corrected mic/system alignment, journal compression | **done, with open items** ([report](docs/m2-report.md)) |
+| M2.5 | Hardening: silence-fill cap, stall watchdog, disk tiers, echo-state flag, session limit, 4 h soak | **done, with open items** ([report](docs/m2.5-report.md)) |
+| M3 | Streaming ASR: Whisper (en/zh/es/fr) + IndicConformer (11 Indian languages), two-stage Auto language ID, word LM, numbers as digits, mic-bleed dedupe | **done, with open items** ([report](docs/m3-report.md)) |
+| M4 | Diarization: WeSpeaker + average-linkage clustering, pyannote segmentation for speech and overlap, live labels with re-clustering and stable ids | **done, with open items** ([report](docs/m4-report.md)) |
+| M5 | Multilingual and code-switching | **mostly pulled into M3**; remaining items are in the M3 report |
+| M6 | Linux capture (one backend on the PulseAudio API for PulseAudio and PipeWire), CI end-to-end with virtual devices on both servers | **done in CI; real hardware open** ([report](docs/m6-report.md)) |
+| M7 | macOS capture (Core Audio mic, process tap for system audio on macOS 14.2+), CI end-to-end on macOS 14 and 15 with virtual devices | **done in CI; a real Mac is open** ([report](docs/m7-report.md)) |
+| M8 | SDK: Rust API, C library, Python and Node.js bindings, release workflow (wheels, npm package, licence report, SBOM, attestations) | **done** ([report](docs/m8-report.md), [guide](docs/sdk.md)) |
+
+</details>
+
+**Known limits**
+
+- **Linux and macOS capture** are validated in CI with virtual devices. A run on real hardware is still open for both.
+- **GPU acceleration** is a build option through Vulkan. The release builds run Whisper on the CPU, and no Metal option is exposed for macOS yet.
+- **Model choice is manual.** The default Whisper model is 2–3 times slower than real time on a laptop CPU, so CPU-only machines should use Whisper `small`.
+- **IndicConformer uses about 2.4 GB of memory.**
+- **The 4-hour run covered capture and processing.** An 8-hour run with transcription and speaker labels is still planned.
+- **Speaker labels were scored on four English AMI meetings** (92 minutes).
+- **Releases are on GitHub only**, not on PyPI, npm or crates.io.
+
+The plan from M2.5 on, including the cross-platform backend contract and the test strategy, is in [docs/roadmap.md](docs/roadmap.md).
+
+## Documentation
+
+| Document | What it covers |
+|---|---|
+| [SDK guide](docs/sdk.md) | Installing, configuration, events, models, the test page |
+| [Roadmap](docs/roadmap.md) | Scope, the capture backend contract, milestones, test strategy |
+| [Architecture proposal](docs/architecture-proposal.md) | The original design and component choices |
+| [Whisper on a CPU](docs/asr-speed.md) | Shortened encoder windows and what they changed |
+| Milestone reports | [M0](docs/m0-report.md) · [M1](docs/m1-report.md) · [M2](docs/m2-report.md) · [M2.5](docs/m2.5-report.md) · [M3](docs/m3-report.md) · [M4](docs/m4-report.md) · [M6](docs/m6-report.md) · [M7](docs/m7-report.md) · [M8](docs/m8-report.md) |
 
 ## Licence
 
 SonicDiar is licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option. Its third-party dependencies are all permissively licensed; CI checks this with `cargo-deny` (`deny.toml`), and every release includes `THIRD-PARTY-LICENSES.md`. Models are downloaded separately under their own licences (see `models/manifest.json`; WeSpeaker requires attribution).
+
+### Acknowledgements
+
+SonicDiar builds on these projects and data sets:
+
+- [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and the Whisper models (MIT)
+- [IndicConformer-600M](https://huggingface.co/ai4bharat/indic-conformer-600m-multilingual) by AI4Bharat (MIT)
+- Silero VAD (MIT) and ONNX Runtime (MIT)
+- WeSpeaker ResNet34-LM speaker embeddings, trained on VoxCeleb (**CC BY 4.0, attribution required**)
+- pyannote segmentation-3.0 (MIT, © CNRS)
+- WebRTC's echo canceller AEC3, through the pure-Rust `sonora` port
+- Evaluation data: FLEURS (CC BY 4.0), the AMI Meeting Corpus (CC BY 4.0) and IndicCorp v2 (CC0)
