@@ -3,164 +3,430 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SonicDiar test bench</title>
+<meta name="color-scheme" content="light dark">
+<title>SonicDiar demo</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 96 96'%3E%3Crect x='0' y='0' width='96' height='96' rx='22.08' fill='%230e1a33'/%3E%3Crect x='17.28' y='31.92' width='7.01' height='20.88' rx='3.51' fill='%234c8dff'/%3E%3Crect x='28.17' y='15.84' width='7.01' height='36.96' rx='3.51' fill='%234c8dff'/%3E%3Crect x='39.05' y='31.92' width='7.01' height='20.88' rx='3.51' fill='%234c8dff'/%3E%3Crect x='49.94' y='43.20' width='7.01' height='20.88' rx='3.51' fill='%23ff6b5e'/%3E%3Crect x='60.82' y='43.20' width='7.01' height='36.96' rx='3.51' fill='%23ff6b5e'/%3E%3Crect x='71.71' y='43.20' width='7.01' height='20.88' rx='3.51' fill='%23ff6b5e'/%3E%3C/svg%3E">
+<script>
+// Apply the saved look before the first paint, so a chosen theme never flashes.
+try {
+  const l = JSON.parse(localStorage.getItem("sonicdiar-ui-look") || "{}");
+  const r = document.documentElement;
+  if (l.theme === "light" || l.theme === "dark") r.dataset.theme = l.theme;
+  r.dataset.size = l.size || "m";
+  r.dataset.stamps = l.stamps === false ? "off" : "on";
+} catch {}
+</script>
 <style>
+/* ------------------------------------------------------------------ theme
+   Light values first; the dark values are listed twice on purpose: once for the system setting
+   and once for the page's own Dark choice (CSS has no way to share the block). */
 :root {
-  --bg: #f6f7f9; --panel: #ffffff; --ink: #1b1f24; --muted: #667080; --line: #e3e6ea;
-  --accent: #2f6fde; --accent-ink: #ffffff; --danger: #c93a3a; --warn-bg: #fff4d6; --warn-ink: #6b4d00;
-  --err-bg: #fde5e5; --err-ink: #7a1d1d; --ok: #1f8a4c; --pending: #8a93a3; --meter: #2fae6a; --meter-hot: #e0a020;
-  --s0: #2f6fde; --s1: #d9534f; --s2: #1f9d6b; --s3: #9b51e0; --s4: #e07b1a; --s5: #138a9c; --s6: #c0398a; --s7: #6b7a1a;
-  --radius: 10px; --shadow: 0 1px 2px rgba(0,0,0,.06), 0 2px 8px rgba(0,0,0,.04);
+  color-scheme: light;
+  --bg: #f1f3f8; --panel: #ffffff; --sunk: #f6f7fb; --ink: #111a2e; --muted: #5b667a; --line: #e0e5ee;
+  --accent: #2f6fde; --accent-ink: #ffffff; --accent-soft: #e7effd; --accent-text: #1f57c2;
+  --danger: #cf3a3a; --danger-soft: #fdeaea; --ok: #18875a; --ok-soft: #e3f5ec; --amber: #a86400; --amber-soft: #fff1d2;
+  --lane-quiet: #cfd6e3; --mark: #ffe58a; --ring: rgba(17,26,46,.08);
+  --s0: #2a66d4; --s1: #cb3e39; --s2: #007e9c; --s3: #b25a05; --s4: #b83283; --s5: #647216; --s6: #8a44d2; --s7: #15805a;
+  --shadow: 0 1px 2px rgba(17,26,46,.06), 0 6px 20px rgba(17,26,46,.05);
+  --radius: 14px; --tsize: 15px;
 }
 @media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #111418; --panel: #191d23; --ink: #e6e9ee; --muted: #98a2b3; --line: #2a3038;
-    --accent: #5b8ff0; --warn-bg: #3a3014; --warn-ink: #f2d58a; --err-bg: #3d1d1d; --err-ink: #f3b4b4;
-    --pending: #7d8796; --s0: #6c9cf5; --s1: #f07b77; --s2: #4cc596; --s3: #b88af0; --s4: #f2a057; --s5: #4bbdcc;
-    --s6: #e47ab8; --s7: #b4c45a; --shadow: none;
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #0a1120; --panel: #111a2d; --sunk: #0d1526; --ink: #e8ecf6; --muted: #94a1ba; --line: #223049;
+    --accent: #6c9cf5; --accent-ink: #0a1120; --accent-soft: #172748; --accent-text: #9dbcfa;
+    --danger: #f07b77; --danger-soft: #3a1c22; --ok: #4cc596; --ok-soft: #12322b; --amber: #f2c063; --amber-soft: #3a2d12;
+    --lane-quiet: #2a3855; --mark: #6b5a16; --ring: rgba(255,255,255,.14);
+    --s0: #6c9cf5; --s1: #f07b77; --s2: #4bbdcc; --s3: #f2a057; --s4: #e47ab8; --s5: #b4c45a; --s6: #b88af0; --s7: #4cc596;
+    --shadow: 0 1px 0 rgba(255,255,255,.03) inset;
   }
 }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0a1120; --panel: #111a2d; --sunk: #0d1526; --ink: #e8ecf6; --muted: #94a1ba; --line: #223049;
+  --accent: #6c9cf5; --accent-ink: #0a1120; --accent-soft: #172748; --accent-text: #9dbcfa;
+  --danger: #f07b77; --danger-soft: #3a1c22; --ok: #4cc596; --ok-soft: #12322b; --amber: #f2c063; --amber-soft: #3a2d12;
+  --lane-quiet: #2a3855; --mark: #6b5a16; --ring: rgba(255,255,255,.14);
+  --s0: #6c9cf5; --s1: #f07b77; --s2: #4bbdcc; --s3: #f2a057; --s4: #e47ab8; --s5: #b4c45a; --s6: #b88af0; --s7: #4cc596;
+  --shadow: 0 1px 0 rgba(255,255,255,.03) inset;
+}
+:root[data-size="s"] { --tsize: 13.5px; }
+:root[data-size="l"] { --tsize: 17.5px; }
+
+/* ------------------------------------------------------------------ base */
 * { box-sizing: border-box; }
-html, body { margin: 0; background: var(--bg); color: var(--ink);
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
   font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif; }
+body { display: flex; flex-direction: column; min-height: 100dvh; }
+h1, h2, h3, p { margin: 0; }
 button, select, input { font: inherit; color: inherit; }
-button { border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 7px 14px;
-  cursor: pointer; white-space: nowrap; }
-button:hover:not(:disabled) { border-color: var(--accent); }
-button:disabled { opacity: .45; cursor: default; }
-button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
-button.danger { color: var(--danger); border-color: var(--danger); font-weight: 600; }
-button.small { padding: 3px 9px; font-size: 12px; }
-select, input[type=number], input[type=text] { width: 100%; padding: 6px 8px; border: 1px solid var(--line);
-  border-radius: 7px; background: var(--panel); }
+code, pre, kbd { font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace; }
 .muted { color: var(--muted); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ic { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
 
-header.top { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px;
-  padding: 10px 18px; background: var(--panel); border-bottom: 1px solid var(--line); }
-.brand { font-weight: 700; font-size: 16px; display: flex; align-items: baseline; gap: 8px; }
-.brand .muted { font-weight: 400; font-size: 12px; }
-.status { display: flex; align-items: center; gap: 10px; }
-.chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 12px;
-  font-weight: 600; background: var(--line); color: var(--ink); }
-.chip.recording { background: #d93636; color: #fff; }
-.chip.recording::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #fff; animation: blink 1.2s infinite; }
-.chip.paused { background: #e0a020; color: #1b1f24; }
-.chip.starting, .chip.stopping { background: var(--accent); color: #fff; }
-@keyframes blink { 50% { opacity: .2; } }
-.clock { font-variant-numeric: tabular-nums; font-size: 18px; font-weight: 600; min-width: 64px; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; border: 1px solid var(--line);
+  background: var(--panel); border-radius: 10px; padding: 8px 14px; font-weight: 600; cursor: pointer; white-space: nowrap;
+  transition: background .12s, border-color .12s, transform .06s; }
+.btn:hover:not(:disabled) { border-color: var(--accent); }
+.btn:active:not(:disabled) { transform: translateY(1px); }
+.btn:disabled { opacity: .45; cursor: default; }
+.btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.btn.primary:hover:not(:disabled) { filter: brightness(1.06); }
+.btn.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, var(--line)); }
+.btn.danger:hover:not(:disabled) { background: var(--danger-soft); border-color: var(--danger); }
+.btn.small { padding: 5px 10px; font-size: 12.5px; border-radius: 8px; font-weight: 550; }
+.btn.big { padding: 12px 22px; font-size: 15px; border-radius: 12px; }
+.icon-btn { display: inline-grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; cursor: pointer;
+  border: 1px solid var(--line); background: var(--panel); color: var(--muted); }
+.icon-btn:hover { color: var(--ink); border-color: var(--accent); }
+.icon-btn .ic { width: 18px; height: 18px; }
+
+select, input[type=number], input[type=search], input[type=text] { width: 100%; padding: 8px 10px; border: 1px solid var(--line);
+  border-radius: 9px; background: var(--panel); }
+select { appearance: none; padding-right: 30px; background-repeat: no-repeat; background-position: right 10px center;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%237b8699' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+select:disabled, input:disabled { opacity: .55; }
+input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; margin: 2px 0 0; flex: none; }
+
+/* ------------------------------------------------------------------ header */
+.top { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 10px 16px; padding: 10px 18px;
+  background: color-mix(in srgb, var(--panel) 90%, transparent); backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--line); }
+.brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.brand .mark { width: 32px; height: 32px; flex: none; border-radius: 23%; box-shadow: 0 0 0 1px var(--ring); }
+.brand .word { height: 15px; width: auto; fill: var(--ink); flex: none; }
+.tag { font-size: 11px; font-weight: 650; padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-text); }
+.ver { font-size: 12px; color: var(--muted); }
+.status { display: flex; align-items: center; gap: 10px; margin-left: 8px; }
+.chip { display: inline-flex; align-items: center; gap: 7px; padding: 4px 11px; border-radius: 999px; font-size: 12.5px;
+  font-weight: 650; background: var(--sunk); color: var(--muted); border: 1px solid var(--line); white-space: nowrap; }
+.chip::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; opacity: .6; }
+.chip.recording { background: #c73a3a; color: #fff; border-color: transparent; }
+.chip.recording::before { background: #fff; opacity: 1; animation: pulse 1.4s ease-in-out infinite; }
+.chip.paused { background: var(--amber-soft); color: var(--amber); border-color: transparent; }
+.chip.starting, .chip.stopping { background: var(--accent-soft); color: var(--accent-text); border-color: transparent; }
+.chip.starting::before, .chip.stopping::before { width: 10px; height: 10px; background: none; opacity: 1;
+  border: 2px solid currentColor; border-right-color: transparent; animation: spin .8s linear infinite; }
+@keyframes pulse { 50% { opacity: .25; transform: scale(.8); } }
+@keyframes spin { to { transform: rotate(360deg); } }
+.clock { font-variant-numeric: tabular-nums; font-size: 19px; font-weight: 650; min-width: 62px; letter-spacing: -.2px; }
 .controls { display: flex; gap: 8px; margin-left: auto; }
+.top-tools { display: flex; gap: 8px; position: relative; }
 
-.banner { margin: 10px 18px 0; padding: 9px 12px; border-radius: 8px; display: flex; gap: 10px; align-items: flex-start; }
-.banner.err { background: var(--err-bg); color: var(--err-ink); }
-.banner.warn { background: var(--warn-bg); color: var(--warn-ink); }
-.banner span { flex: 1; }
-.banner button { background: transparent; border: none; padding: 0 4px; color: inherit; }
+/* popovers (appearance, export) */
+.pop { position: absolute; z-index: 40; right: 0; top: calc(100% + 8px); min-width: 230px; padding: 12px; background: var(--panel);
+  border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 34px rgba(8,14,30,.22); display: none; }
+.pop.open { display: block; }
+.pop h3 { font-size: 12px; font-weight: 650; color: var(--muted); margin: 0 0 6px; }
+.pop h3:not(:first-child) { margin-top: 12px; }
+.seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 3px; padding: 3px; background: var(--sunk);
+  border-radius: 10px; border: 1px solid var(--line); }
+.seg button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 0; background: none;
+  padding: 6px 8px; border-radius: 7px; cursor: pointer; font-weight: 600; font-size: 12.5px; color: var(--muted); }
+.seg button[aria-pressed="true"] { background: var(--panel); color: var(--ink); box-shadow: 0 0 0 1px var(--line), var(--shadow); }
+.pop .check { margin: 12px 0 0; }
+.menu { min-width: 190px; padding: 6px; }
+.menu button { display: flex; width: 100%; align-items: center; gap: 9px; border: 0; background: none; padding: 8px 10px;
+  border-radius: 8px; cursor: pointer; text-align: left; }
+.menu button:hover { background: var(--sunk); }
 
-main.layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; padding: 16px 18px; align-items: start; }
-@media (max-width: 900px) { main.layout { grid-template-columns: 1fr; } }
+/* notices */
+.banners { display: grid; gap: 8px; padding: 0 18px; }
+.banners:not(:empty) { padding-top: 12px; }
+.banner { padding: 10px 12px; border-radius: 11px; display: flex; gap: 10px; align-items: flex-start; font-size: 13.5px; }
+.banner.err { background: var(--danger-soft); color: var(--danger); }
+.banner.warn { background: var(--amber-soft); color: var(--amber); }
+.banner span { flex: 1; color: var(--ink); }
+.banner .ic { margin-top: 2px; }
+.banner button { background: transparent; border: none; padding: 0 2px; color: inherit; cursor: pointer; }
 
+/* ------------------------------------------------------------------ layout */
+.layout { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 372px; gap: 16px; padding: 16px 18px 18px; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
-.transcript-pane { display: flex; flex-direction: column; height: calc(100vh - 100px); min-height: 420px; position: relative; }
+.pane { display: flex; flex-direction: column; min-height: 440px; height: calc(100dvh - 96px - var(--banners, 0px)); position: relative; overflow: hidden; }
 .pane-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
-.pane-head h2 { margin: 0; font-size: 15px; }
-.pane-head .tools { margin-left: auto; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-.meters { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 16px; padding: 8px 14px; border-bottom: 1px solid var(--line); }
-.meter { display: grid; grid-template-columns: 54px 1fr 58px; align-items: center; gap: 8px; font-size: 12px; }
-.meter .bar { position: relative; height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
-.meter .fill { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--meter); transition: width .2s; }
-.meter .peak { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--meter-hot); left: 0; transition: left .2s; }
-.meter .val { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+.pane-head h2 { font-size: 15px; font-weight: 650; }
+.pane-tools { margin-left: auto; display: flex; gap: 6px; align-items: center; position: relative; }
+.search { position: relative; display: flex; align-items: center; width: 210px; }
+.search .ic { position: absolute; left: 9px; color: var(--muted); width: 15px; height: 15px; pointer-events: none; }
+.search input { padding: 5px 30px 5px 30px; font-size: 13px; border-radius: 8px; }
+.search kbd { position: absolute; right: 7px; font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 5px; padding: 0 5px; }
+.search input:focus + kbd, .search input:not(:placeholder-shown) + kbd { display: none; }
 
-.transcript { flex: 1; overflow-y: auto; padding: 14px; }
-.empty { color: var(--muted); text-align: center; margin-top: 60px; }
-.turn { display: grid; grid-template-columns: 4px 1fr; gap: 0 12px; margin-bottom: 14px; }
-.turn .rail { border-radius: 2px; }
-.turn .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin-bottom: 2px; }
-.who { font-weight: 700; cursor: pointer; }
-.who:hover { text-decoration: underline dotted; }
+/* the two sources as level lanes */
+.lanes { display: grid; gap: 2px; padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--sunk); }
+.lane { display: grid; grid-template-columns: minmax(96px, 300px) 1fr 54px; align-items: center; gap: 12px; height: 34px; }
+.lane-id { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; }
+.lane-id b { font-weight: 650; }
+.lane-id .ic { color: var(--c); }
+.lane.mic, .source.mic { --c: var(--s0); }
+.lane.system, .source.system { --c: var(--s1); }
+.lane-id small { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lane canvas { width: 100%; min-width: 0; height: 30px; display: block; }
+.lane .db { text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); }
+
+.transcript { flex: 1; overflow-y: auto; padding: 10px 6px 16px; }
+.turn { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 0 12px; padding: 8px 10px; border-radius: 12px;
+  transition: opacity .15s, background .12s; --c: var(--muted); }
+.turn:hover { background: var(--sunk); }
+.turn.dim { opacity: .3; }
+.ava { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; margin-top: 1px;
+  background: color-mix(in srgb, var(--c) 15%, transparent); color: var(--c); }
+.turn .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.who { font-weight: 650; color: var(--c); background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
+.who:hover { text-decoration: underline dotted; text-underline-offset: 3px; }
+.rename { width: 150px; padding: 1px 6px; font-size: 13.5px; font-weight: 600; border-radius: 6px; }
 .when { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.badge { font-size: 11px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); }
-.badge.echo { border-color: var(--meter-hot); color: var(--meter-hot); }
-.text { white-space: pre-wrap; word-wrap: break-word; }
-.turn.pending .text { color: var(--pending); font-style: italic; }
-.turn.pending .text::after { content: " …"; }
-.mark { display: flex; align-items: center; gap: 10px; margin: 10px 0 16px; color: var(--muted); font-size: 12px; }
-.mark::before, .mark::after { content: ""; flex: 1; border-top: 1px dashed var(--line); }
-.summary { margin: 8px 0 4px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; }
-.summary h3 { margin: 0 0 6px; font-size: 14px; }
-.summary .ok { color: var(--ok); font-weight: 600; }
-.summary .bad { color: var(--danger); font-weight: 600; }
-.summary code { word-break: break-all; }
-.jump { position: absolute; right: 22px; bottom: 18px; box-shadow: var(--shadow); }
+:root[data-stamps="off"] .when { display: none; }
+.badge { font-size: 11px; padding: 0 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); background: var(--panel); }
+.badge.echo { border-color: var(--amber); color: var(--amber); }
+.text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--tsize); line-height: 1.5; margin-top: 1px; }
+.text mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 0 1px; }
+.turn.pending .text { color: var(--muted); }
+.dots { display: inline-flex; gap: 3px; margin-left: 6px; vertical-align: middle; }
+.dots i { width: 4px; height: 4px; border-radius: 50%; background: currentColor; animation: dot 1.2s infinite; }
+.dots i:nth-child(2) { animation-delay: .15s; } .dots i:nth-child(3) { animation-delay: .3s; }
+@keyframes dot { 0%, 60%, 100% { opacity: .25; } 30% { opacity: 1; } }
+.divider { display: flex; align-items: center; gap: 10px; margin: 8px 12px 10px; color: var(--muted); font-size: 12px; }
+.divider::before, .divider::after { content: ""; flex: 1; border-top: 1px dashed var(--line); }
+.jump { position: absolute; right: 18px; bottom: 16px; box-shadow: 0 6px 18px rgba(8,14,30,.2); }
+.listening { display: grid; justify-items: center; gap: 10px; text-align: center; color: var(--muted); padding: 56px 20px; }
+.listening b { color: var(--ink); font-size: 16px; }
 
-aside.side { display: flex; flex-direction: column; gap: 12px; }
-details.card > summary { padding: 11px 14px; font-weight: 600; cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; }
-details.card > summary::-webkit-details-marker { display: none; }
-details.card > summary::before { content: "▸"; color: var(--muted); transition: transform .15s; }
-details.card[open] > summary::before { transform: rotate(90deg); }
-details.card > summary .muted { font-weight: 400; font-size: 12px; margin-left: auto; }
-.body { padding: 2px 14px 14px; }
-.field { margin-bottom: 10px; }
-.field > label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
-.check { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 8px; }
-.check input { margin-top: 3px; }
-.check small { display: block; color: var(--muted); }
-.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.hint { font-size: 12px; color: var(--muted); margin: 4px 0 0; }
+/* first-run guide */
+.welcome { max-width: 600px; margin: 0 auto; padding: 26px 16px 10px; display: grid; gap: 18px; }
+.welcome h3 { font-size: 21px; font-weight: 680; letter-spacing: -.3px; }
+.welcome > p { color: var(--muted); font-size: 14.5px; margin-top: -10px; }
+.sources { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.source { display: grid; grid-template-columns: 34px 1fr; gap: 0 10px; padding: 12px; border-radius: 12px; background: var(--sunk); border: 1px solid var(--line); }
+.source .ava { grid-row: span 2; width: 34px; height: 34px; }
+.source b { font-weight: 650; }
+.source span { color: var(--muted); font-size: 13px; }
+.steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.step { display: grid; grid-template-columns: 26px 1fr auto; gap: 0 12px; align-items: center; padding: 10px 12px;
+  border: 1px solid var(--line); border-radius: 12px; }
+.step .num { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-weight: 650; font-size: 12.5px;
+  background: var(--sunk); color: var(--muted); border: 1px solid var(--line); }
+.step.done .num { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
+.step b { font-weight: 650; }
+.step small { display: block; color: var(--muted); font-size: 12.5px; }
+.state { font-size: 12.5px; font-weight: 600; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
+.state.ok { color: var(--ok); }
+.state.busy { color: var(--accent-text); }
+.state.busy::before { content: ""; width: 10px; height: 10px; border-radius: 50%; border: 2px solid currentColor;
+  border-right-color: transparent; animation: spin .8s linear infinite; }
+.go { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.go .note { color: var(--muted); font-size: 13px; flex: 1; min-width: 180px; }
 
-.models .item { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 7px 0; border-top: 1px solid var(--line); font-size: 13px; }
-.models .item:first-child { border-top: none; }
-.models .meta { font-size: 11px; color: var(--muted); }
-.models .have { color: var(--ok); font-weight: 600; font-size: 12px; }
-.speakers .sp { display: grid; grid-template-columns: 12px 1fr auto; gap: 8px; align-items: center; padding: 4px 0; }
-.dot { width: 12px; height: 12px; border-radius: 50%; }
-.speakers input { padding: 3px 6px; }
-table.health { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
-table.health th, table.health td { text-align: left; padding: 3px 4px; border-bottom: 1px solid var(--line); }
-.log { max-height: 260px; overflow-y: auto; font: 12px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace; }
-.log div { padding: 2px 0; border-bottom: 1px solid var(--line); word-break: break-word; }
-.log .t { color: var(--muted); margin-right: 6px; }
+.summary { margin: 10px 10px 4px; padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--sunk); display: grid; gap: 8px; }
+.summary h3 { font-size: 15px; font-weight: 650; display: flex; align-items: center; gap: 8px; }
+.summary .ok { color: var(--ok); font-weight: 650; }
+.summary .bad { color: var(--danger); font-weight: 650; }
+.summary code { word-break: break-all; font-size: 12.5px; }
+.summary .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+
+/* ------------------------------------------------------------------ side panel */
+.side { display: flex; flex-direction: column; gap: 12px; min-width: 0; height: calc(100dvh - 96px - var(--banners, 0px)); min-height: 440px; }
+.side-head { display: flex; gap: 8px; align-items: center; }
+.tabs { flex: 1; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 3px; padding: 3px; background: var(--panel);
+  border: 1px solid var(--line); border-radius: 12px; }
+.tab { border: 0; background: none; padding: 7px 8px; border-radius: 9px; font-weight: 620; color: var(--muted); cursor: pointer; }
+.tab:hover { color: var(--ink); }
+.tab[aria-selected="true"] { background: var(--accent-soft); color: var(--accent-text); }
+.tabpanel { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-content: start; padding-right: 2px; }
+.group { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; box-shadow: var(--shadow); }
+.group > h3, .group > summary { font-size: 13.5px; font-weight: 650; display: flex; align-items: center; gap: 8px; }
+.group > h3 { margin-bottom: 10px; }
+.group > h3 .muted, .group > summary .muted { font-weight: 400; font-size: 12px; margin-left: auto; }
+details.group > summary { cursor: pointer; list-style: none; }
+details.group > summary::-webkit-details-marker { display: none; }
+details.group > summary::before { content: ""; width: 7px; height: 7px; border-right: 1.8px solid var(--muted);
+  border-bottom: 1.8px solid var(--muted); transform: rotate(-45deg); transition: transform .15s; margin-right: 2px; }
+details.group[open] > summary::before { transform: rotate(45deg); }
+details.group[open] > summary { margin-bottom: 12px; }
+.field { margin-bottom: 11px; }
+.field:last-child { margin-bottom: 0; }
+.field > label { display: block; font-size: 12.5px; font-weight: 600; color: var(--muted); margin-bottom: 5px; }
+.check { display: flex; align-items: flex-start; gap: 9px; margin-bottom: 9px; cursor: pointer; }
+.check:last-child { margin-bottom: 0; }
+.check small { display: block; color: var(--muted); font-size: 12.5px; }
+.check:has(input:disabled) { opacity: .55; cursor: default; }
+.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 11px; }
+.row2 .field { margin: 0; }
+.hint { font-size: 12.5px; color: var(--muted); margin-top: 6px; }
+
+.models .item { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.models .item:first-child { border-top: none; padding-top: 0; }
+.models .meta { font-size: 11.5px; color: var(--muted); }
+
+.sp { display: grid; grid-template-columns: 12px 1fr auto auto; gap: 2px 9px; align-items: center; padding: 7px 8px; border-radius: 10px;
+  --c: var(--muted); }
+.sp:hover { background: var(--sunk); }
+.sp.on { background: var(--accent-soft); }
+.sp .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
+.sp .who { color: var(--ink); }
+.sp .time { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.sp .only { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 2px; border-radius: 6px; display: grid; }
+.sp .only:hover, .sp.on .only { color: var(--accent-text); }
+.sp .share { grid-column: 2 / -1; height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.sp .share i { display: block; height: 100%; background: var(--c); border-radius: 2px; }
+
+.pill { display: inline-flex; align-items: center; gap: 7px; padding: 5px 11px; border-radius: 999px; font-weight: 620; font-size: 12.5px; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.warn { background: var(--amber-soft); color: var(--amber); }
+.pill.bad { background: var(--danger-soft); color: var(--danger); }
+table.health { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; margin-top: 10px; }
+table.health th { font-weight: 600; color: var(--muted); }
+table.health th, table.health td { text-align: left; padding: 5px 4px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+table.health tr:last-child td { border-bottom: 0; }
+.log { max-height: 300px; overflow-y: auto; font: 12px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; }
+.log div { padding: 3px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.log .t { color: var(--muted); margin-right: 7px; }
 .log .e { color: var(--danger); }
-.log .w { color: var(--meter-hot); }
-pre.cfg { margin: 0; max-height: 260px; overflow: auto; font-size: 12px; background: var(--bg); padding: 8px; border-radius: 6px; }
+.log .w { color: var(--amber); }
+pre.cfg { margin: 8px 0; max-height: 280px; overflow: auto; font-size: 12px; background: var(--sunk); padding: 10px; border-radius: 9px; border: 1px solid var(--line); }
+.privacy { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); padding: 0 4px; }
+.only-narrow { display: none; }
+.scrim { display: none; }
+
+/* ------------------------------------------------------------------ narrow windows: the panel becomes a drawer */
+@media (max-width: 980px) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .only-narrow { display: inline-grid; }
+  .side { position: fixed; z-index: 60; top: 0; right: 0; bottom: 0; width: min(92vw, 400px); height: auto; padding: 14px;
+    background: var(--bg); border-left: 1px solid var(--line); transform: translateX(105%); transition: transform .2s ease;
+    box-shadow: -18px 0 40px rgba(8,14,30,.25); visibility: hidden; }
+  body.side-open .side { transform: none; visibility: visible; }
+  body.side-open .scrim { display: block; position: fixed; inset: 0; z-index: 50; background: rgba(8,14,30,.45); }
+  .ver { display: none; }
+}
+/* phones and very narrow windows: the controls move to the thumb */
+@media (max-width: 640px) {
+  .top { padding: 9px 12px; gap: 8px 10px; background: var(--panel); backdrop-filter: none; }
+  .brand .word, .tag { display: none; }
+  .status { margin-left: 0; }
+  .top-tools { margin-left: auto; }
+  .controls { position: fixed; z-index: 25; left: 0; right: 0; bottom: 0; margin: 0; padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+    background: color-mix(in srgb, var(--panel) 94%, transparent); backdrop-filter: blur(12px); border-top: 1px solid var(--line); }
+  .controls .btn { flex: 1; padding: 12px 14px; font-size: 15px; }
+  .layout { padding: 10px 10px 76px; }
+  .banners { padding: 0 10px; }
+  .pane { height: calc(100dvh - 142px - var(--banners, 0px)); min-height: 380px; }
+  .pane-tools { width: 100%; margin-left: 0; }
+  .search { flex: 1; width: auto; }
+  .search kbd { display: none; }
+  .lane { grid-template-columns: 78px 1fr 48px; gap: 8px; }
+  .lane-id small { display: none; }
+  .sources { grid-template-columns: 1fr; }
+  .step { grid-template-columns: 26px 1fr; }
+  .step .state, .step .btn { grid-column: 2; justify-self: start; margin-top: 6px; }
+  .jump { bottom: 12px; right: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
 </style>
 </head>
 <body>
+<!-- icons, drawn once and reused -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></symbol>
+  <symbol id="i-speaker" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5l12 7-12 7V5z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none"/><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></symbol>
+  <symbol id="i-look" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17a8.5 8.5 0 0 0 0-17z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></symbol>
+  <symbol id="i-auto" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
+  <symbol id="i-panel" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 12h4M12 12h8M4 17h12M20 17h0"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="17" r="2"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4l9 16H3L12 4zM12 10v4M12 17.5v.5"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></symbol>
+</svg>
+
+<h1 class="sr">SonicDiar demo</h1>
 <header class="top">
-  <div class="brand">SonicDiar <span class="muted" id="ver"></span></div>
-  <div class="status"><span id="phase" class="chip">Idle</span><span id="clock" class="clock">00:00</span></div>
+  <div class="brand">
+    <svg class="mark" viewBox="0 0 96 96" aria-hidden="true"><rect x="0" y="0" width="96" height="96" rx="22.08" fill="#0e1a33"/><rect x="17.28" y="31.92" width="7.01" height="20.88" rx="3.51" fill="#4c8dff"/><rect x="28.17" y="15.84" width="7.01" height="36.96" rx="3.51" fill="#4c8dff"/><rect x="39.05" y="31.92" width="7.01" height="20.88" rx="3.51" fill="#4c8dff"/><rect x="49.94" y="43.20" width="7.01" height="20.88" rx="3.51" fill="#ff6b5e"/><rect x="60.82" y="43.20" width="7.01" height="36.96" rx="3.51" fill="#ff6b5e"/><rect x="71.71" y="43.20" width="7.01" height="20.88" rx="3.51" fill="#ff6b5e"/></svg>
+    <svg class="word" viewBox="-6 -730 5412 746" role="img" aria-label="SonicDiar"><path d="M403 12Q330 12 266 1Q201 -9 153 -35Q104 -60 77 -103Q49 -147 49 -211Q49 -215 50 -219Q50 -223 50 -226H222Q221 -222 221 -217Q220 -213 220 -208Q220 -177 242 -157Q263 -138 303 -129Q342 -120 395 -120Q420 -120 444 -122Q469 -125 489 -129Q510 -134 526 -142Q542 -150 551 -162Q560 -174 560 -189Q560 -213 539 -228Q519 -243 483 -252Q448 -262 404 -270Q360 -277 313 -287Q266 -296 222 -311Q178 -326 142 -349Q107 -372 86 -408Q65 -444 65 -495Q65 -548 90 -586Q114 -624 158 -650Q203 -675 263 -687Q323 -699 396 -699Q467 -699 526 -686Q585 -674 628 -649Q671 -623 694 -585Q717 -547 717 -496V-482H548V-491Q548 -514 530 -532Q512 -549 480 -559Q447 -570 402 -570Q349 -570 314 -562Q279 -554 262 -540Q244 -526 244 -508Q244 -486 265 -472Q286 -458 321 -450Q357 -441 401 -433Q445 -426 492 -416Q539 -407 583 -393Q627 -379 662 -356Q698 -332 718 -298Q739 -263 739 -213Q739 -132 696 -82Q652 -33 577 -10Q501 12 403 12Z M1136 12Q1039 12 970 -18Q900 -49 863 -110Q826 -171 826 -264Q826 -357 863 -418Q900 -479 970 -509Q1039 -539 1136 -539Q1233 -539 1302 -509Q1372 -479 1409 -418Q1446 -357 1446 -264Q1446 -171 1409 -110Q1372 -49 1302 -18Q1233 12 1136 12ZM1136 -104Q1185 -104 1218 -121Q1250 -139 1266 -172Q1282 -205 1282 -252V-276Q1282 -323 1266 -356Q1250 -389 1218 -406Q1185 -423 1136 -423Q1087 -423 1054 -406Q1022 -389 1006 -356Q990 -323 990 -276V-252Q990 -205 1006 -172Q1022 -139 1054 -121Q1087 -104 1136 -104Z M1553 0V-527H1684L1695 -445H1703Q1727 -478 1759 -498Q1791 -519 1829 -529Q1866 -539 1905 -539Q1972 -539 2017 -517Q2063 -495 2086 -449Q2110 -404 2110 -334V0H1950V-310Q1950 -337 1943 -357Q1936 -376 1922 -389Q1909 -401 1889 -407Q1870 -413 1845 -413Q1808 -413 1778 -397Q1749 -382 1731 -354Q1713 -327 1713 -290V0Z M2238 -603V-724H2398V-603ZM2238 0V-527H2398V0Z M2811 12Q2716 12 2647 -18Q2579 -48 2542 -110Q2506 -171 2506 -264Q2506 -357 2542 -418Q2579 -479 2647 -509Q2716 -539 2811 -539Q2873 -539 2926 -526Q2978 -512 3018 -485Q3057 -458 3079 -417Q3101 -376 3101 -321H2940Q2940 -355 2924 -377Q2908 -400 2879 -412Q2849 -423 2811 -423Q2764 -423 2732 -406Q2701 -389 2685 -356Q2669 -323 2669 -275V-252Q2669 -205 2685 -172Q2701 -138 2734 -121Q2767 -104 2816 -104Q2855 -104 2884 -116Q2913 -128 2930 -152Q2947 -175 2947 -207H3101Q3101 -152 3079 -111Q3057 -70 3018 -42Q2979 -15 2926 -2Q2873 12 2811 12Z M3227 0V-687H3563Q3682 -687 3767 -649Q3851 -610 3897 -534Q3942 -458 3942 -343Q3942 -230 3897 -153Q3851 -77 3767 -38Q3682 0 3563 0ZM3402 -137H3557Q3604 -137 3642 -149Q3680 -162 3707 -186Q3733 -211 3748 -247Q3762 -283 3762 -329V-358Q3762 -405 3748 -441Q3733 -477 3707 -501Q3680 -525 3642 -538Q3604 -550 3557 -550H3402Z M4060 -603V-724H4220V-603ZM4060 0V-527H4220V0Z M4527 12Q4487 12 4450 5Q4413 -2 4385 -18Q4356 -35 4339 -65Q4322 -95 4322 -141Q4322 -201 4352 -237Q4382 -273 4437 -291Q4492 -309 4568 -315Q4644 -321 4735 -321V-348Q4735 -375 4722 -393Q4710 -411 4684 -420Q4659 -428 4618 -428Q4584 -428 4558 -422Q4531 -416 4517 -405Q4502 -393 4502 -376V-366H4343Q4342 -371 4342 -374Q4342 -378 4342 -383Q4342 -430 4375 -465Q4407 -500 4470 -520Q4533 -539 4624 -539Q4710 -539 4770 -521Q4831 -503 4862 -465Q4894 -427 4894 -366V-142Q4894 -124 4903 -114Q4911 -104 4928 -104H4972V-6Q4960 -1 4934 6Q4908 12 4875 12Q4835 12 4809 2Q4783 -7 4768 -24Q4754 -41 4748 -63H4741Q4717 -40 4685 -23Q4653 -6 4613 3Q4574 12 4527 12ZM4575 -99Q4601 -99 4629 -106Q4657 -113 4681 -125Q4705 -138 4720 -157Q4735 -176 4735 -201V-231Q4652 -231 4596 -223Q4539 -215 4511 -198Q4482 -181 4482 -152Q4482 -132 4495 -120Q4508 -109 4529 -104Q4550 -99 4575 -99Z M5039 0V-527H5170L5181 -440H5189Q5201 -469 5222 -492Q5242 -514 5270 -527Q5298 -539 5333 -539Q5352 -539 5368 -536Q5384 -533 5396 -529V-394H5330Q5296 -394 5271 -383Q5246 -373 5230 -353Q5214 -334 5207 -308Q5199 -283 5199 -252V0Z"/></svg>
+    <span class="tag">Demo</span>
+    <span class="ver" id="ver"></span>
+  </div>
+  <div class="status"><span id="phase" class="chip" role="status" aria-live="polite">Ready</span><span id="clock" class="clock" aria-label="Elapsed time">00:00</span></div>
   <div class="controls">
-    <button id="btn-start" class="primary" title="Start a session with the settings on the right">▶ Start</button>
-    <button id="btn-pause" title="Pause: nothing is recorded or transcribed until you resume">❚❚ Pause</button>
-    <button id="btn-resume" class="primary" title="Resume recording">▶ Resume</button>
-    <button id="btn-stop" class="danger" title="Stop and finish transcribing">■ Stop</button>
+    <button id="btn-start" class="btn primary" title="Start a session with the current settings"><svg class="ic"><use href="#i-play"/></svg>Start</button>
+    <button id="btn-pause" class="btn" title="Pause: nothing is recorded or transcribed until you resume"><svg class="ic"><use href="#i-pause"/></svg>Pause</button>
+    <button id="btn-resume" class="btn primary" title="Resume recording"><svg class="ic"><use href="#i-play"/></svg>Resume</button>
+    <button id="btn-stop" class="btn danger" title="Stop and finish transcribing"><svg class="ic"><use href="#i-stop"/></svg>Stop</button>
+  </div>
+  <div class="top-tools">
+    <button class="icon-btn" id="btn-look" aria-haspopup="true" aria-expanded="false" aria-controls="pop-look" title="Appearance"><svg class="ic"><use href="#i-look"/></svg><span class="sr">Appearance</span></button>
+    <button class="icon-btn only-narrow" id="btn-panel" aria-controls="side" aria-expanded="false" title="Settings and session details"><svg class="ic"><use href="#i-panel"/></svg><span class="sr">Settings and session details</span></button>
+    <div class="pop" id="pop-look" role="dialog" aria-label="Appearance">
+      <h3>Theme</h3>
+      <div class="seg">
+        <button data-look="theme:system"><svg class="ic"><use href="#i-auto"/></svg>System</button>
+        <button data-look="theme:light"><svg class="ic"><use href="#i-sun"/></svg>Light</button>
+        <button data-look="theme:dark"><svg class="ic"><use href="#i-moon"/></svg>Dark</button>
+      </div>
+      <h3>Transcript text</h3>
+      <div class="seg">
+        <button data-look="size:s">Small</button>
+        <button data-look="size:m">Medium</button>
+        <button data-look="size:l">Large</button>
+      </div>
+      <label class="check"><input type="checkbox" id="look-stamps"><span>Show times next to each speaker</span></label>
+    </div>
   </div>
 </header>
-<div id="banners"></div>
+<div id="banners" class="banners"></div>
 
 <main class="layout">
-  <section class="card transcript-pane">
+  <section class="card pane" aria-label="Live transcript">
     <div class="pane-head">
       <h2>Live transcript</h2>
       <span class="muted" id="counts"></span>
-      <div class="tools">
-        <button class="small" id="btn-copy">Copy</button>
-        <button class="small" id="btn-save">Save .txt</button>
-        <button class="small" id="btn-save-json" title="Every event of this session, as the SDK delivered it">Save events</button>
+      <div class="pane-tools">
+        <label class="search"><svg class="ic"><use href="#i-search"/></svg><input type="search" id="q" placeholder="Search the transcript" aria-label="Search the transcript" autocomplete="off"><kbd>/</kbd></label>
+        <button class="btn small" id="btn-copy" title="Copy the transcript as text"><svg class="ic"><use href="#i-copy"/></svg><span>Copy</span></button>
+        <button class="btn small" id="btn-export" aria-haspopup="true" aria-expanded="false" aria-controls="pop-export"><svg class="ic"><use href="#i-down"/></svg>Save</button>
+        <div class="pop menu" id="pop-export" role="menu">
+          <button id="btn-save" role="menuitem">Transcript as a text file</button>
+          <button id="btn-save-json" role="menuitem" title="Every event of this session, as the SDK delivered it">Every event as JSON</button>
+        </div>
       </div>
     </div>
-    <div class="meters">
-      <div class="meter"><span>Mic</span><div class="bar"><div class="fill" id="m-mic"></div><div class="peak" id="p-mic"></div></div><span class="val" id="v-mic">–</span></div>
-      <div class="meter"><span>System</span><div class="bar"><div class="fill" id="m-system"></div><div class="peak" id="p-system"></div></div><span class="val" id="v-system">–</span></div>
+    <div class="lanes" aria-label="Audio levels">
+      <div class="lane mic"><span class="lane-id"><svg class="ic"><use href="#i-mic"/></svg><b>Mic</b><small id="d-mic"></small></span><canvas id="c-mic" aria-hidden="true"></canvas><span class="db" id="v-mic">–</span></div>
+      <div class="lane system"><span class="lane-id"><svg class="ic"><use href="#i-speaker"/></svg><b>System</b><small id="d-system"></small></span><canvas id="c-system" aria-hidden="true"></canvas><span class="db" id="v-system">–</span></div>
     </div>
-    <div class="transcript" id="transcript"><div class="empty">Press <b>Start</b>, then speak or play a video with someone talking.<br>Text appears here as it is recognized, labelled by speaker.</div></div>
-    <button class="jump small" id="jump" hidden>↓ Jump to live</button>
+    <div class="transcript" id="transcript" tabindex="0" aria-live="off"></div>
+    <button class="btn small jump" id="jump" hidden>↓ Jump to live</button>
   </section>
 
-  <aside class="side">
-    <details class="card" open id="settings-card">
-      <summary>Settings <span class="muted" id="settings-note"></span></summary>
-      <div class="body">
+  <aside class="side" id="side" aria-label="Settings and session details">
+    <div class="side-head">
+      <div class="tabs" role="tablist">
+        <button class="tab" role="tab" data-tab="setup" aria-selected="true">Setup</button>
+        <button class="tab" role="tab" data-tab="session" aria-selected="false">Session</button>
+        <button class="tab" role="tab" data-tab="dev" aria-selected="false">Developer</button>
+      </div>
+      <button class="icon-btn only-narrow" id="btn-close-panel" title="Close"><svg class="ic"><use href="#i-x"/></svg><span class="sr">Close</span></button>
+    </div>
+
+    <div class="tabpanel" data-panel="setup" role="tabpanel">
+      <section class="group">
+        <h3>Transcription <span class="muted" id="settings-note"></span></h3>
         <div class="field">
           <label for="lang">Language</label>
           <select id="lang"></select>
@@ -170,7 +436,12 @@ pre.cfg { margin: 0; max-height: 260px; overflow: auto; font-size: 12px; backgro
           <select id="model"></select>
           <p class="hint">Without a GPU, Whisper small keeps up live; the large models fall behind (see docs/asr-speed.md).</p>
         </div>
-        <label class="check"><input type="checkbox" id="indic"><span>IndicConformer<small>Better for Indian languages; Odia needs it.</small></span></label>
+        <label class="check"><input type="checkbox" id="indic"><span>Use IndicConformer<small>Better for Indian languages; Odia needs it.</small></span></label>
+        <label class="check"><input type="checkbox" id="partials" checked><span>Show words while someone is speaking<small>Live partial text, replaced by the final text.</small></span></label>
+      </section>
+
+      <section class="group">
+        <h3>Audio sources</h3>
         <div class="field">
           <label for="mic">Microphone</label>
           <select id="mic" data-live="mic"></select>
@@ -179,9 +450,17 @@ pre.cfg { margin: 0; max-height: 260px; overflow: auto; font-size: 12px; backgro
           <label for="system">System audio (what the computer plays)</label>
           <select id="system" data-live="system"></select>
         </div>
-        <label class="check"><input type="checkbox" id="diar" checked><span>Speaker labels (diarization)<small>S1, S2, … per source.</small></span></label>
-        <label class="check"><input type="checkbox" id="overlap" checked><span>Mark overlapping speech</span></label>
-        <label class="check"><input type="checkbox" id="partials" checked><span>Live partial text<small>Shows words while someone is still speaking.</small></span></label>
+        <p class="hint" id="settings-hint">Devices can also be switched while recording.</p>
+      </section>
+
+      <section class="group">
+        <h3>Speakers</h3>
+        <label class="check"><input type="checkbox" id="diar" checked><span>Label who is speaking<small>S1, S2, … for each source.</small></span></label>
+        <label class="check"><input type="checkbox" id="overlap" checked><span>Mark when two people talk at once</span></label>
+      </section>
+
+      <details class="group">
+        <summary>Advanced</summary>
         <div class="row2">
           <div class="field">
             <label for="aec">Echo cancellation</label>
@@ -193,44 +472,49 @@ pre.cfg { margin: 0; max-height: 260px; overflow: auto; font-size: 12px; backgro
           </div>
         </div>
         <label class="check"><input type="checkbox" id="agc"><span>Mic gain control</span></label>
-        <p class="hint" id="settings-hint">Devices can be switched while recording; other settings apply to the next session.</p>
-      </div>
-    </details>
+      </details>
 
-    <details class="card" open>
-      <summary>Speakers <span class="muted">click a name to rename</span></summary>
-      <div class="body speakers" id="speakers"><span class="muted">No speakers yet.</span></div>
-    </details>
-
-    <details class="card" id="models-card">
-      <summary>Models <span class="muted" id="models-note"></span></summary>
-      <div class="body">
+      <details class="group" id="models-card">
+        <summary>Models <span class="muted" id="models-note"></span></summary>
         <div class="models" id="models"></div>
         <p class="hint" id="models-dir"></p>
-      </div>
-    </details>
+      </details>
+    </div>
 
-    <details class="card">
-      <summary>Health <span class="muted">once a second</span></summary>
-      <div class="body" id="health"><span class="muted">Not recording.</span></div>
-    </details>
+    <div class="tabpanel" data-panel="session" role="tabpanel" hidden>
+      <section class="group">
+        <h3>Speakers <span class="muted">click a name to rename</span></h3>
+        <div id="speakers"><span class="muted">No speakers yet.</span></div>
+      </section>
+      <section class="group">
+        <h3>Recording health <span class="muted">once a second</span></h3>
+        <div id="health"><span class="muted">Not recording.</span></div>
+      </section>
+    </div>
 
-    <details class="card">
-      <summary>Event log <span class="muted" id="log-count"></span></summary>
-      <div class="body"><div class="log" id="log"></div></div>
-    </details>
+    <div class="tabpanel" data-panel="dev" role="tabpanel" hidden>
+      <section class="group">
+        <h3>Session config</h3>
+        <p class="hint" style="margin-top:0">The JSON this page sends to <code>Session::start</code>. The same object works in Rust, C, Python and Node.js.</p>
+        <pre class="cfg" id="cfg"></pre>
+        <button class="btn small" id="btn-copy-cfg"><svg class="ic"><use href="#i-copy"/></svg><span>Copy config</span></button>
+      </section>
+      <section class="group">
+        <h3>Event log <span class="muted" id="log-count"></span></h3>
+        <div class="log" id="log"><span class="muted">Events appear here during a session.</span></div>
+      </section>
+    </div>
 
-    <details class="card">
-      <summary>Session config <span class="muted">sent to Session::start</span></summary>
-      <div class="body"><pre class="cfg" id="cfg"></pre></div>
-    </details>
+    <p class="privacy"><svg class="ic"><use href="#i-lock"/></svg>Audio and transcripts stay on this computer.</p>
   </aside>
 </main>
+<div class="scrim" id="scrim"></div>
 
 <script>
 "use strict";
 const TOKEN = "__SD_TOKEN__";
 const $ = (id) => document.getElementById(id);
+const SVG_NS = "http://www.w3.org/2000/svg";
 
 function el(tag, attrs, ...kids) {
   const e = document.createElement(tag);
@@ -243,6 +527,16 @@ function el(tag, attrs, ...kids) {
   }
   for (const c of kids.flat()) if (c !== null && c !== undefined && c !== false) e.append(c instanceof Node ? c : String(c));
   return e;
+}
+
+function icon(name) {
+  const s = document.createElementNS(SVG_NS, "svg");
+  s.setAttribute("class", "ic");
+  s.setAttribute("aria-hidden", "true");
+  const u = document.createElementNS(SVG_NS, "use");
+  u.setAttribute("href", "#i-" + name);
+  s.append(u);
+  return s;
 }
 
 async function api(path, body) {
@@ -261,6 +555,11 @@ function clock(s) {
   return h ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
+function megabytes(bytes) {
+  const mb = bytes / 1e6;
+  return mb >= 1000 ? `${(mb / 1000).toFixed(1)} GB` : `${mb.toFixed(mb < 10 ? 1 : 0)} MB`;
+}
+
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
@@ -274,33 +573,130 @@ let summary = null, allEvents = [], logLines = [];
 let names = store.get("sonicdiar-ui-names", {});
 const colorOf = new Map();
 let stick = true;         // keep the transcript scrolled to the bottom
+let query = "";           // transcript search, lower case
+let focusKey = null;      // speaker whose turns stay lit while the others dim
+let editing = false;      // a speaker name is being typed: do not rebuild the transcript under it
+let queue = [];           // model ids waiting to be downloaded, one at a time
+let lastElapsed = 0;
 
 const SOURCE = { mic: "Mic", system: "System" };
+const SOURCE_ICON = { mic: "mic", system: "speaker" };
 
 function resetSession() {
-  utts = new Map(); marks = []; summary = null; allEvents = []; logLines = []; colorOf.clear();
+  utts = new Map(); marks = []; summary = null; allEvents = []; logLines = []; colorOf.clear(); focusKey = null;
+  for (const s of Object.keys(lanes)) { lanes[s].hist = []; lanes[s].level = null; }
   renderLog();
+}
+
+// ---------------------------------------------------------------- look: theme, text size, times
+const look = Object.assign({ theme: "system", size: "m", stamps: true }, store.get("sonicdiar-ui-look", {}));
+
+function applyLook() {
+  const root = document.documentElement;
+  if (look.theme === "system") delete root.dataset.theme; else root.dataset.theme = look.theme;
+  root.dataset.size = look.size;
+  root.dataset.stamps = look.stamps ? "on" : "off";
+  for (const b of document.querySelectorAll("[data-look]")) {
+    const [k, v] = b.dataset.look.split(":");
+    b.setAttribute("aria-pressed", String(look[k] === v));
+  }
+  $("look-stamps").checked = look.stamps;
+  store.set("sonicdiar-ui-look", look);
+  paint = null;
+  drawLanes();
+}
+for (const b of document.querySelectorAll("[data-look]")) {
+  b.addEventListener("click", () => { const [k, v] = b.dataset.look.split(":"); look[k] = v; applyLook(); });
+}
+$("look-stamps").addEventListener("change", (e) => { look.stamps = e.target.checked; applyLook(); });
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { paint = null; drawLanes(); });
+// The search box is narrow on a phone: a shorter hint fits it.
+const small = matchMedia("(max-width: 640px)");
+const fitSearch = () => { $("q").placeholder = small.matches ? "Search" : "Search the transcript"; };
+// Notices take room from the two panes instead of pushing the page into a scroll.
+new ResizeObserver(() => document.documentElement.style.setProperty("--banners", $("banners").offsetHeight + "px")).observe($("banners"));
+small.addEventListener("change", fitSearch);
+fitSearch();
+
+// ---------------------------------------------------------------- popovers, tabs, drawer
+function popover(btnId, popId) {
+  const btn = $(btnId), pop = $(popId);
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const open = !pop.classList.contains("open");
+    closePopovers();
+    pop.classList.toggle("open", open);
+    btn.setAttribute("aria-expanded", String(open));
+  });
+  pop.addEventListener("click", (e) => e.stopPropagation());
+}
+function closePopovers() {
+  for (const p of document.querySelectorAll(".pop.open")) p.classList.remove("open");
+  for (const b of document.querySelectorAll("[aria-haspopup]")) b.setAttribute("aria-expanded", "false");
+}
+popover("btn-look", "pop-look");
+popover("btn-export", "pop-export");
+document.addEventListener("click", closePopovers);
+
+let tab = store.get("sonicdiar-ui-tab", "setup");
+function showTab(t, byUser) {
+  tab = t;
+  for (const b of document.querySelectorAll(".tab")) b.setAttribute("aria-selected", String(b.dataset.tab === t));
+  for (const p of document.querySelectorAll(".tabpanel")) p.hidden = p.dataset.panel !== t;
+  if (byUser) store.set("sonicdiar-ui-tab", t);
+}
+for (const b of document.querySelectorAll(".tab")) b.addEventListener("click", () => showTab(b.dataset.tab, true));
+
+function drawer(open) {
+  document.body.classList.toggle("side-open", open);
+  $("btn-panel").setAttribute("aria-expanded", String(open));
+}
+$("btn-panel").onclick = () => drawer(!document.body.classList.contains("side-open"));
+$("btn-close-panel").onclick = () => drawer(false);
+$("scrim").onclick = () => drawer(false);
+
+document.addEventListener("keydown", (e) => {
+  const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName || "");
+  if (e.key === "Escape") {
+    closePopovers(); drawer(false);
+    if (document.activeElement === $("q") && query) { $("q").value = ""; setQuery(""); }
+  } else if (e.key === "/" && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault(); $("q").focus();
+  }
+});
+
+/// Swaps a button's label for a moment ("Copied").
+function flash(btn, text) {
+  const span = btn.querySelector("span") || btn;
+  const old = span.textContent;
+  span.textContent = text;
+  setTimeout(() => { span.textContent = old; }, 1400);
 }
 
 // ---------------------------------------------------------------- banners
 function banner(kind, text, key) {
   const box = $("banners");
-  if (key && box.querySelector(`[data-key="${key}"]`)) return;
-  const b = el("div", { class: `banner ${kind}`, "data-key": key || "" }, el("span", {}, text),
-    el("button", { title: "Dismiss", onclick: () => b.remove() }, "✕"));
+  if (key && findBanner(key)) return;
+  const b = el("div", { class: `banner ${kind}`, "data-key": key || "", role: kind === "err" ? "alert" : "status" },
+    icon("alert"), el("span", {}, text),
+    el("button", { title: "Dismiss", "aria-label": "Dismiss", onclick: () => b.remove() }, icon("x")));
   box.append(b);
 }
-function clearBanner(key) { const b = $("banners").querySelector(`[data-key="${key}"]`); if (b) b.remove(); }
+const findBanner = (key) => [...$("banners").children].find((b) => b.dataset.key === key);
+function clearBanner(key) { const b = findBanner(key); if (b) b.remove(); }
 
 // ---------------------------------------------------------------- settings
 const SETTINGS = ["lang", "model", "indic", "mic", "system", "diar", "overlap", "partials", "aec", "threads", "agc"];
 
 function have(id) { return !!info && info.models.some((m) => m.id === id && m.present); }
 function haveGroup(g) { return !!info && info.models.some((m) => m.group === g && m.present); }
+function coreReady() { return have("silero-vad-16k") && haveGroup("runtime"); }
 
 function fillSettings() {
   const saved = store.get("sonicdiar-ui-settings", {});
-  const keep = (id) => saved[id] ?? (document.getElementById(id).type === "checkbox" ? $(id).checked : $(id).value);
+  // A value the page was forced into (a model that is not downloaded yet) is never saved, so the
+  // built-in default comes back once the model arrives.
+  const keep = (id) => saved[id] ?? ($(id).type === "checkbox" ? $(id).defaultChecked : $(id).value);
 
   // Speech models: the Whisper files, downloaded or not.
   const model = $("model");
@@ -309,7 +705,7 @@ function fillSettings() {
   const asr = info.models.filter((m) => m.group === "asr");
   for (const m of asr) {
     model.append(el("option", { value: m.file, disabled: !m.present },
-      `${m.id.replace(/^whisper-/, "Whisper ")} · ${(m.size / 1e6).toFixed(0)} MB${m.present ? "" : " (not downloaded)"}`));
+      `${m.id.replace(/^whisper-/, "Whisper ")} · ${megabytes(m.size)}${m.present ? "" : " (not downloaded)"}`));
   }
   const def = info.transcription_defaults.whisper_model;
   const present = (f) => asr.some((m) => m.file === f && m.present);
@@ -354,9 +750,20 @@ function fillLanguages(want) {
   sel.value = [...sel.options].some((o) => o.value === want && !o.disabled) ? want : "auto";
 }
 
+/// True while a setting has only one possible value because its model is not downloaded.
+function forced(id) {
+  if (!info) return true;
+  if (id === "model") return !haveGroup("asr");
+  if (id === "indic") return !haveGroup("indic");
+  if (id === "diar") return !have("wespeaker-resnet34-lm");
+  if (id === "overlap") return !have("pyannote-segmentation-3.0");
+  return false;
+}
+
+function transcribing() { return $("model").value !== "" || $("indic").checked; }
+
 function buildConfig() {
   const model = $("model").value, indic = $("indic").checked;
-  const transcribing = model !== "" || indic;
   const threads = parseInt($("threads").value, 10);
   return {
     mic: $("mic").value,
@@ -364,26 +771,29 @@ function buildConfig() {
     processing: true,
     echo_cancellation: $("aec").value,
     gain_control: $("agc").checked,
-    transcription: transcribing ? {
+    transcription: transcribing() ? {
       language: $("lang").value,
       whisper_model: model || null,
       indic,
       partials: $("partials").checked,
       threads: threads > 0 ? threads : null,
     } : null,
-    diarization: transcribing && $("diar").checked ? { overlap: $("overlap").checked } : null,
+    diarization: transcribing() && $("diar").checked ? { overlap: $("overlap").checked } : null,
   };
 }
 
 function settingsChanged() {
-  const transcribing = $("model").value !== "" || $("indic").checked;
   $("cfg").textContent = JSON.stringify(buildConfig(), null, 2);
-  const saved = {};
-  for (const id of SETTINGS) saved[id] = $(id).type === "checkbox" ? $(id).checked : $(id).value;
+  const before = store.get("sonicdiar-ui-settings", {}), saved = {};
+  for (const id of SETTINGS) {
+    if (forced(id)) { if (before[id] !== undefined) saved[id] = before[id]; }
+    else saved[id] = $(id).type === "checkbox" ? $(id).checked : $(id).value;
+  }
   store.set("sonicdiar-ui-settings", saved);
-  $("settings-note").textContent = !transcribing ? "recording only" :
+  $("settings-note").textContent = !transcribing() ? "recording only" :
     ($("lang").value === "auto" ? "auto language" : $("lang").selectedOptions[0]?.textContent || "");
   applyPhase();
+  tDirty = true;
 }
 
 for (const id of SETTINGS) {
@@ -403,15 +813,15 @@ for (const id of SETTINGS) {
 }
 
 // ---------------------------------------------------------------- controls
+const PHASE_LABEL = { idle: "Ready", starting: "Loading models…", recording: "Recording", paused: "Paused", stopping: "Finishing transcription…" };
+
 function applyPhase() {
   const chip = $("phase");
-  const label = { idle: "Idle", starting: "Loading models…", recording: "Recording", paused: "Paused", stopping: "Finishing transcription…" }[phase];
-  chip.textContent = label; chip.className = "chip " + phase;
+  chip.textContent = PHASE_LABEL[phase]; chip.className = "chip " + phase;
   const live = phase === "recording" || phase === "paused";
-  const coreOk = have("silero-vad-16k") && haveGroup("runtime");
   $("btn-start").hidden = live || phase === "stopping";
-  $("btn-start").disabled = phase !== "idle" || !info || !coreOk;
-  $("btn-start").title = coreOk ? "Start a session with the settings on the right" : "Download the core models first (Models panel)";
+  $("btn-start").disabled = phase !== "idle" || !info || !coreReady();
+  $("btn-start").title = coreReady() ? "Start a session with the current settings" : "Download the core files first";
   $("btn-pause").hidden = phase !== "recording";
   $("btn-resume").hidden = phase !== "paused";
   $("btn-stop").hidden = !live && phase !== "stopping";
@@ -427,11 +837,10 @@ function applyPhase() {
 
 function baseDisabled(id) {
   if (!info) return true;
-  const transcribing = $("model").value !== "" || $("indic").checked;
   if (id === "indic") return !haveGroup("indic");
-  if (id === "diar") return !have("wespeaker-resnet34-lm") || !transcribing;
-  if (id === "overlap") return !have("pyannote-segmentation-3.0") || !transcribing || !$("diar").checked;
-  if (id === "lang" || id === "partials" || id === "threads") return !transcribing;
+  if (id === "diar") return !have("wespeaker-resnet34-lm") || !transcribing();
+  if (id === "overlap") return !have("pyannote-segmentation-3.0") || !transcribing() || !$("diar").checked;
+  if (id === "lang" || id === "partials" || id === "threads") return !transcribing();
   return false;
 }
 
@@ -439,7 +848,8 @@ async function control(path, body) {
   try { await api(path, body); clearBanner("ctl"); }
   catch (e) { banner("err", e.message, "ctl"); }
 }
-$("btn-start").onclick = () => { clearBanner("start-err"); control("/api/start", buildConfig()); };
+function start() { clearBanner("start-err"); control("/api/start", buildConfig()); }
+$("btn-start").onclick = start;
 $("btn-pause").onclick = () => control("/api/pause", {});
 $("btn-resume").onclick = () => control("/api/resume", {});
 $("btn-stop").onclick = () => control("/api/stop", {});
@@ -479,11 +889,14 @@ function onEvent(ev) {
     case "ui_summary": summary = ev.summary; log(`stopped: ${ev.summary.complete ? "complete" : "audio was dropped"}`); break;
     case "ui_error": banner("err", ev.message, "start-err"); log(ev.message, "e"); break;
     case "permission_needed":
-      banner("warn", `${SOURCE[ev.source]}: permission needed — ${ev.what}`, "perm-" + ev.source);
+      banner("warn", `${SOURCE[ev.source]} needs permission: ${ev.what}`, "perm-" + ev.source);
       log(`${SOURCE[ev.source]}: permission needed (${ev.confirmed ? "denied" : "probably"}): ${ev.what}`, "w");
       break;
     case "device_started":
       clearBanner("perm-" + ev.source);
+      lanes[ev.source].device = ev.device_name;
+      $("d-" + ev.source).textContent = ev.device_name;
+      $("d-" + ev.source).title = ev.device_name;
       log(`${SOURCE[ev.source]}: capturing from ${ev.device_name}`);
       break;
     case "device_switching": log(`${SOURCE[ev.source]}: switching device (${ev.reason})`); break;
@@ -501,11 +914,15 @@ function log(text, cls) {
   if (logLines.length > 500) logLines.splice(0, logLines.length - 500);
   logDirty = true;
 }
-let logDirty = false, lastElapsed = 0;
+let logDirty = false;
 function renderLog() {
   const box = $("log");
   const atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 20;
-  box.replaceChildren(...logLines.map((l) => el("div", { class: l.cls || "" }, el("span", { class: "t" }, clock(l.t)), l.text)));
+  if (logLines.length) {
+    box.replaceChildren(...logLines.map((l) => el("div", { class: l.cls || "" }, el("span", { class: "t" }, clock(l.t)), l.text)));
+  } else {
+    box.replaceChildren(el("span", { class: "muted" }, "Events appear here during a session."));
+  }
   if (atEnd) box.scrollTop = box.scrollHeight;
   $("log-count").textContent = logLines.length ? `${logLines.length}` : "";
   logDirty = false;
@@ -519,8 +936,14 @@ function speakerName(k) {
   return sp === "?" ? SOURCE[src] : `${SOURCE[src]} · ${sp}`;
 }
 function speakerColor(k) {
-  if (!colorOf.has(k)) colorOf.set(k, k.endsWith(":?") ? "var(--muted)" : `var(--s${colorOf.size % 8})`);
-  return colorOf.get(k);
+  if (k.endsWith(":?")) return "var(--muted)";
+  if (!colorOf.has(k)) {
+    const mine = k.startsWith("mic:") ? 0 : 1, other = 1 - mine;
+    const used = new Set(colorOf.values());
+    const slot = [mine, 2, 3, 4, 5, 6, 7, other].find((i) => !used.has(i)) ?? colorOf.size % 8;
+    colorOf.set(k, slot);
+  }
+  return `var(--s${colorOf.get(k)})`;
 }
 
 function segments() {
@@ -561,50 +984,134 @@ function joinText(segs) {
   return t;
 }
 
+/// `text` as nodes, with the search matches wrapped in <mark>.
+function highlighted(text) {
+  if (!query) return [text];
+  const out = [], low = text.toLowerCase();
+  let i = 0, j;
+  while ((j = low.indexOf(query, i)) !== -1) {
+    if (j > i) out.push(text.slice(i, j));
+    out.push(el("mark", {}, text.slice(j, j + query.length)));
+    i = j + query.length;
+  }
+  if (i < text.length) out.push(text.slice(i));
+  return out;
+}
+
 let tDirty = false;
 function renderTranscript() {
+  if (editing) return;   // rebuilt once the name is entered
   const box = $("transcript");
-  const ts = turns();
+  const all = turns();
+  const shown = query ? all.filter((t) => !t.mark && joinText(t.segs).toLowerCase().includes(query)) : all;
   const kids = [];
-  for (const t of ts) {
-    if (t.mark) { kids.push(el("div", { class: "mark" }, t.mark)); continue; }
+  for (const t of shown) {
+    if (t.mark) { kids.push(el("div", { class: "divider" }, t.mark)); continue; }
+    const src = t.segs[0].u.source;
     const langs = [...new Set(t.segs.map((s) => s.u.language).filter(Boolean))];
     const probs = t.segs[0].u.language_probabilities;
     const echo = t.segs.some((s) => s.u.echo_unverified);
     const overlaps = t.segs.flatMap((s) => (s.u.overlaps || []));
-    const color = speakerColor(t.key);
-    kids.push(el("div", { class: "turn" + (t.pending ? " pending" : "") },
-      el("div", { class: "rail", style: `background:${color}` }),
+    const text = joinText(t.segs);
+    kids.push(el("div", { class: "turn" + (t.pending ? " pending" : "") + (focusKey && focusKey !== t.key ? " dim" : ""), style: `--c:${speakerColor(t.key)}` },
+      el("div", { class: "ava", title: src === "mic" ? "From the microphone" : "From the computer's audio" }, icon(SOURCE_ICON[src])),
       el("div", {},
         el("div", { class: "head" },
-          el("span", { class: "who", style: `color:${color}`, title: "Rename", onclick: () => rename(t.key) }, speakerName(t.key)),
+          el("button", { class: "who", title: "Click to rename", onclick: (e) => rename(t.key, e.currentTarget) }, speakerName(t.key)),
           el("span", { class: "when" }, `${clock(t.start)}–${clock(t.end)}`),
-          langs.map((l) => el("span", { class: "badge", title: probs ? probs.map(([c, p]) => `${c} ${(p * 100).toFixed(0)}%`).join(", ") : "" }, l)),
+          langs.map((l) => el("span", { class: "badge", title: probs ? probs.map(([c, p]) => `${c} ${(p * 100).toFixed(0)}%`).join(", ") : "Language" }, l)),
           echo ? el("span", { class: "badge echo", title: "Mic text that may be the far end leaking into the mic (echo not verified yet)" }, "echo?") : null,
-          [...new Set(overlaps.map((o) => o.speaker))].map((sp) => el("span", { class: "badge", title: "Another speaker talks at the same time" }, `overlap: ${speakerName(speakerKey(t.segs[0].u.source, sp))}`)),
+          [...new Set(overlaps.map((o) => o.speaker))].map((sp) => el("span", { class: "badge", title: "Another speaker talks at the same time" }, `overlap: ${speakerName(speakerKey(src, sp))}`)),
         ),
-        el("div", { class: "text" }, joinText(t.segs)),
+        el("div", { class: "text" }, highlighted(text),
+          t.pending ? el("span", { class: "dots", "aria-label": "still speaking" }, el("i"), el("i"), el("i")) : null),
       )));
   }
-  if (summary) kids.push(summaryCard(summary));
-  if (!kids.length) kids.push(el("div", { class: "empty" },
-    phase === "idle" ? "Press Start, then speak or play a video with someone talking." : "Listening… text appears when someone speaks."));
+  if (summary && !query) kids.push(summaryCard(summary));
+  const empty = !kids.length;
+  if (empty) kids.push(emptyState(all.length));
   box.replaceChildren(...kids);
-  if (stick) box.scrollTop = box.scrollHeight;
+  if (empty) box.scrollTop = 0; else if (stick) box.scrollTop = box.scrollHeight;
   const finals = [...utts.values()].filter((u) => u.final).length;
-  $("counts").textContent = finals ? `${finals} utterance${finals === 1 ? "" : "s"}` : "";
-  renderSpeakers(ts);
+  $("counts").textContent = query ? `${shown.length} of ${all.filter((t) => !t.mark).length} turns match`
+    : finals ? `${finals} utterance${finals === 1 ? "" : "s"}` : "";
+  renderSpeakers(all);
   tDirty = false;
+}
+
+/// What the transcript area shows while it has no turns.
+function emptyState(total) {
+  if (query && total) return el("div", { class: "listening" }, el("b", {}, "No match"), `Nothing in the transcript contains “${$("q").value.trim()}”.`);
+  if (phase === "idle") return welcome();
+  if (phase === "starting") return el("div", { class: "listening" }, el("b", {}, "Loading models…"), "The first start can take a few seconds.");
+  if (phase === "paused") return el("div", { class: "listening" }, el("b", {}, "Paused"), "Nothing is recorded until you resume.");
+  if (phase === "stopping") return el("div", { class: "listening" }, el("b", {}, "Finishing…"), "Queued speech is still being transcribed.");
+  return el("div", { class: "listening" }, el("b", {}, transcribing() ? "Listening…" : "Recording"),
+    transcribing() ? "Speak, or play a call or a video. Text appears as it is recognised."
+      : "No speech model is selected, so this session records audio without a transcript.");
+}
+
+/// The first-run guide: what the two sources are, what is installed, and the way to start.
+function welcome() {
+  if (!info) return el("div", { class: "listening" }, "Loading…");
+  const find = (id) => info.models.find((m) => m.id === id);
+  const runtime = info.models.find((m) => m.group === "runtime");
+  const asr = info.models.filter((m) => m.group === "asr");
+  const speechOk = asr.some((m) => m.present) || haveGroup("indic");
+  const diarOk = have("wespeaker-resnet34-lm") && have("pyannote-segmentation-3.0");
+
+  // The recommended set: whatever of it is missing is offered as one download.
+  const want = [];
+  if (!have("silero-vad-16k")) want.push("silero-vad-16k");
+  else if (runtime && !runtime.present) want.push(runtime.id);
+  if (!speechOk && find("whisper-small")) want.push("whisper-small");
+  for (const id of ["wespeaker-resnet34-lm", "pyannote-segmentation-3.0"]) if (find(id) && !have(id)) want.push(id);
+  const bytes = want.reduce((n, id) => n + (find(id)?.size || 0), 0)
+    + (want.includes("silero-vad-16k") && runtime && !runtime.present ? runtime.size : 0);
+  const busy = (ids) => downloading && (ids.includes(downloading) || downloading === runtime?.id && ids.includes("silero-vad-16k"));
+  const waiting = (ids) => ids.some((id) => queue.includes(id));
+  const state = (ok, ids) => ok ? el("span", { class: "state ok" }, icon("check"), "Ready")
+    : busy(ids) ? el("span", { class: "state busy" }, "Downloading…")
+    : waiting(ids) ? el("span", { class: "state" }, "Waiting")
+    : el("span", { class: "state" }, "Not downloaded");
+  const step = (n, ok, title, sub, ids) => el("li", { class: "step" + (ok ? " done" : "") },
+    el("span", { class: "num" }, ok ? icon("check") : String(n)), el("div", {}, el("b", {}, title), el("small", {}, sub)), state(ok, ids));
+
+  const chosen = asr.find((m) => m.file === $("model").value);
+  const speechSub = speechOk
+    ? (chosen ? `${chosen.id.replace(/^whisper-/, "Whisper ")} is selected.` : $("indic").checked ? "IndicConformer is selected." : "Downloaded. Pick it under Setup to get a transcript.")
+    : `Whisper small, ${megabytes(find("whisper-small")?.size || 0)}. A good choice without a GPU.`;
+  const working = !!downloading || queue.length > 0;
+
+  return el("div", { class: "welcome" },
+    el("h3", {}, "Record a conversation and watch it turn into text"),
+    el("p", {}, "SonicDiar listens to two things at once and keeps them apart."),
+    el("div", { class: "sources" },
+      el("div", { class: "source mic" }, el("div", { class: "ava" }, icon("mic")), el("b", {}, "Mic"), el("span", {}, "Your voice, from the microphone.")),
+      el("div", { class: "source system" }, el("div", { class: "ava" }, icon("speaker")), el("b", {}, "System"), el("span", {}, "What the computer plays: a call, a video."))),
+    el("ol", { class: "steps" },
+      step(1, coreReady(), "Core files", "Voice detection and the runtime. Needed to record.", ["silero-vad-16k", runtime?.id]),
+      step(2, speechOk, "A speech model", speechSub, ["whisper-small"]),
+      step(3, diarOk, "Speaker labels", "Optional. Two small models that tell voices apart.", ["wespeaker-resnet34-lm", "pyannote-segmentation-3.0"])),
+    el("div", { class: "go" },
+      want.length > 0 && !working ? el("button", { class: "btn big", onclick: () => enqueue(want) }, icon("down"), `Download what is missing (${megabytes(bytes)})`) : null,
+      el("button", { class: "btn big primary", disabled: !coreReady() || phase !== "idle", onclick: start }, icon("play"), "Start recording"),
+      el("span", { class: "note" }, !coreReady() ? (working ? "Downloading. You can start as soon as the core files are ready." : "Download the core files to start.")
+        : transcribing() ? "Then speak, or play a call or a video." : "No speech model is selected: this will record without a transcript.")));
 }
 
 function summaryCard(s) {
   const src = s.sources.map((x) => `${SOURCE[x.source]}: ${x.timeline.toFixed(1)} s, ${x.dropped_frames} dropped, ${x.restarts} restarts`).join(" · ");
+  const copyPath = el("button", { class: "btn small", onclick: async (e) => { if (await copyText(s.journal_dir)) flash(e.currentTarget, "Copied"); } }, icon("copy"), el("span", {}, "Copy path"));
   return el("div", { class: "summary" },
     el("h3", {}, "Session finished"),
     el("div", {}, "Duration ", el("b", {}, clock(s.duration)), " · ",
       s.complete ? el("span", { class: "ok" }, "complete: nothing dropped") : el("span", { class: "bad" }, "audio was dropped")),
     el("div", { class: "muted" }, src),
-    el("div", {}, "Recording (journal): ", el("code", {}, s.journal_dir)));
+    el("div", {}, "Recording (journal): ", el("code", {}, s.journal_dir)),
+    el("div", { class: "row" }, copyPath,
+      el("button", { class: "btn small", onclick: saveText }, icon("down"), "Save transcript"),
+      el("button", { class: "btn small primary", disabled: phase !== "idle" || !coreReady(), onclick: start }, icon("play"), "New session")));
 }
 
 function renderSpeakers(ts) {
@@ -612,20 +1119,45 @@ function renderSpeakers(ts) {
   for (const t of ts) if (!t.mark && !t.pending && !t.key.endsWith(":?"))
     for (const s of t.segs) talk.set(t.key, (talk.get(t.key) || 0) + (s.end - s.start));
   const box = $("speakers");
-  if (!talk.size) { box.replaceChildren(el("span", { class: "muted" }, $("diar").checked ? "No speakers yet." : "Speaker labels are off.")); return; }
-  box.replaceChildren(...[...talk.entries()].sort().map(([k, secs]) => el("div", { class: "sp" },
-    el("span", { class: "dot", style: `background:${speakerColor(k)}` }),
-    el("span", { class: "who", onclick: () => rename(k), title: "Rename" }, speakerName(k)),
-    el("span", { class: "muted" }, `${secs.toFixed(0)} s`))));
+  if (!talk.size) {
+    focusKey = null;
+    box.replaceChildren(el("span", { class: "muted" }, $("diar").checked ? "No speakers yet." : "Speaker labels are off."));
+    return;
+  }
+  const total = [...talk.values()].reduce((a, b) => a + b, 0) || 1;
+  box.replaceChildren(...[...talk.entries()].sort().map(([k, secs]) => el("div", { class: "sp" + (focusKey === k ? " on" : ""), style: `--c:${speakerColor(k)}` },
+    el("span", { class: "dot" }),
+    el("button", { class: "who", onclick: (e) => rename(k, e.currentTarget), title: "Click to rename" }, speakerName(k)),
+    el("span", { class: "time", title: "Talk time" }, clock(secs)),
+    el("button", { class: "only", title: focusKey === k ? "Show everyone" : "Highlight this speaker in the transcript", "aria-pressed": String(focusKey === k),
+      onclick: () => { focusKey = focusKey === k ? null : k; renderTranscript(); } }, icon("eye")),
+    el("div", { class: "share" }, el("i", { style: `width:${(secs / total * 100).toFixed(1)}%` })))));
 }
 
-function rename(k) {
-  const v = prompt(`Name for ${speakerName(k)} (empty: default)`, names[k] || "");
-  if (v === null) return;
-  if (v.trim()) names[k] = v.trim(); else delete names[k];
-  store.set("sonicdiar-ui-names", names);
-  renderTranscript();
+/// Turns a speaker's name into a text field in place; Enter keeps it, Escape leaves it.
+function rename(k, anchor) {
+  if (editing) return;
+  editing = true;
+  const input = el("input", { class: "rename", type: "text", value: names[k] || "", placeholder: speakerName(k), "aria-label": `Name for ${speakerName(k)}`, maxlength: 40 });
+  let done = false;
+  const finish = (keep) => {
+    if (done) return;
+    done = true; editing = false;
+    if (keep) {
+      const v = input.value.trim();
+      if (v) names[k] = v; else delete names[k];
+      store.set("sonicdiar-ui-names", names);
+    }
+    renderTranscript();
+  };
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") finish(true); else if (e.key === "Escape") { e.stopPropagation(); finish(false); } });
+  input.addEventListener("blur", () => finish(true));
+  anchor.replaceWith(input);
+  input.focus(); input.select();
 }
+
+function setQuery(v) { query = v.trim().toLowerCase(); renderTranscript(); }
+$("q").addEventListener("input", (e) => setQuery(e.target.value));
 
 $("transcript").addEventListener("scroll", () => {
   const b = $("transcript");
@@ -641,24 +1173,74 @@ function transcriptText() {
 function download(name, text, type) {
   const a = el("a", { href: URL.createObjectURL(new Blob([text], { type })), download: name });
   document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; }
+  catch (e) { banner("err", "Copy failed: " + e.message, "copy"); return false; }
 }
 const stamp = () => new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
-$("btn-copy").onclick = async () => { try { await navigator.clipboard.writeText(transcriptText()); } catch (e) { banner("err", "Copy failed: " + e.message, "copy"); } };
-$("btn-save").onclick = () => download(`transcript-${stamp()}.txt`, transcriptText(), "text/plain");
-$("btn-save-json").onclick = () => download(`events-${stamp()}.json`, JSON.stringify(allEvents, null, 1), "application/json");
+function saveText() { download(`transcript-${stamp()}.txt`, transcriptText(), "text/plain"); }
+$("btn-copy").onclick = async () => { if (await copyText(transcriptText())) flash($("btn-copy"), "Copied"); };
+$("btn-save").onclick = () => { closePopovers(); saveText(); };
+$("btn-save-json").onclick = () => { closePopovers(); download(`events-${stamp()}.json`, JSON.stringify(allEvents, null, 1), "application/json"); };
+$("btn-copy-cfg").onclick = async () => { if (await copyText($("cfg").textContent)) flash($("btn-copy-cfg"), "Copied"); };
 
-// ---------------------------------------------------------------- meters, health, models
+// ---------------------------------------------------------------- level lanes
+// Each source keeps a short history of its level; ten samples a second scroll across the lane.
+const lanes = { mic: { hist: [], level: null, device: "" }, system: { hist: [], level: null, device: "" } };
+let paint = null;   // lane colours, read from the theme when needed
+
+function drawLanes() {
+  if (!paint) {
+    const css = getComputedStyle(document.documentElement);
+    paint = { mic: css.getPropertyValue("--s0").trim(), system: css.getPropertyValue("--s1").trim(), quiet: css.getPropertyValue("--lane-quiet").trim() };
+  }
+  for (const src of Object.keys(lanes)) {
+    const c = $("c-" + src), dpr = window.devicePixelRatio || 1;
+    const w = c.clientWidth, h = c.clientHeight;
+    if (!w) continue;
+    if (c.width !== Math.round(w * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+    const g = c.getContext("2d");
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, w, h);
+    const step = 5, bar = 3, n = Math.floor(w / step), hist = lanes[src].hist;
+    for (let i = 0; i < n; i++) {
+      const db = hist[hist.length - n + i];
+      const v = db === undefined ? 0 : Math.max(0, Math.min(1, (db + 60) / 60));
+      const bh = Math.max(2, v * h);
+      g.fillStyle = v > 0.2 ? paint[src] : paint.quiet;
+      g.beginPath();
+      if (g.roundRect) g.roundRect(i * step, (h - bh) / 2, bar, bh, 1.5); else g.rect(i * step, (h - bh) / 2, bar, bh);
+      g.fill();
+    }
+  }
+}
+setInterval(() => {
+  if (phase !== "recording") return;
+  for (const s of Object.values(lanes)) {
+    s.hist.push(s.level ? s.level[0] : -200);
+    if (s.hist.length > 400) s.hist.shift();
+  }
+  drawLanes();
+}, 100);
+addEventListener("resize", drawLanes);
+
 function meter(src, lv) {
-  const [rms, peak] = lv || [-200, -200];
-  const pct = (db) => Math.max(0, Math.min(100, (db + 60) / 60 * 100));
-  $("m-" + src).style.width = (phase === "paused" ? 0 : pct(rms)) + "%";
-  $("p-" + src).style.left = pct(peak) + "%";
+  lanes[src].level = lv || null;
+  const rms = lv ? lv[0] : -200;
   $("v-" + src).textContent = phase === "paused" ? "paused" : lv && rms > -100 ? `${rms.toFixed(0)} dB` : "–";
 }
 
+// ---------------------------------------------------------------- health, models
 function renderHealth(h) {
   if (!h || !h.sources) { $("health").replaceChildren(el("span", { class: "muted" }, phase === "idle" ? "Not recording." : "Waiting…")); return; }
-  $("health").replaceChildren(el("table", { class: "health" },
+  const sum = (f) => h.sources.reduce((n, s) => n + s[f], 0);
+  const dropped = sum("dropped_frames"), hiccups = sum("device_glitches") + sum("restarts");
+  const pill = dropped ? el("span", { class: "pill bad" }, icon("alert"), `${dropped} audio frames dropped`)
+    : hiccups ? el("span", { class: "pill warn" }, icon("alert"), "Recovered from device hiccups; nothing dropped")
+    : el("span", { class: "pill ok" }, icon("check"), "Healthy: nothing dropped");
+  $("health").replaceChildren(pill, el("table", { class: "health" },
     el("tr", {}, ["", "time", "dropped", "glitches", "restarts", "drift"].map((x) => el("th", {}, x))),
     h.sources.map((s) => el("tr", {},
       el("td", {}, SOURCE[s.source]), el("td", {}, clock(s.timeline)), el("td", {}, s.dropped_frames),
@@ -673,60 +1255,115 @@ function renderModels() {
   $("models-note").textContent = downloading ? "downloading…" : missing ? `${missing} not downloaded` : "all present";
   const label = { core: "core", runtime: "runtime", asr: "speech", diar: "speakers", indic: "Indian languages" };
   box.replaceChildren(...info.models.map((m) => el("div", { class: "item" },
-    el("div", {}, m.id, el("div", { class: "meta" }, `${label[m.group] || m.group} · ${(m.size / 1e6).toFixed(m.size < 1e7 ? 1 : 0)} MB · ${m.license}`)),
-    m.present ? el("span", { class: "have" }, "✓")
-      : downloading === m.id ? el("span", { class: "muted" }, "downloading…")
-      : el("button", { class: "small", disabled: !!downloading, onclick: () => fetchModel(m.id),
+    el("div", {}, m.id, el("div", { class: "meta" }, `${label[m.group] || m.group} · ${megabytes(m.size)} · ${m.license}`)),
+    m.present ? el("span", { class: "state ok" }, icon("check"), "Ready")
+      : downloading === m.id ? el("span", { class: "state busy" }, "Downloading…")
+      : queue.includes(m.id) ? el("span", { class: "state" }, "Waiting")
+      : el("button", { class: "btn small", disabled: !!downloading, onclick: () => enqueue([m.id]),
           title: m.group === "indic" ? "Gated on Hugging Face: needs HF_TOKEN or `hf auth login` where sonicdiar-ui runs" : "" }, "Download"))));
   $("models-dir").textContent = `Folder: ${info.models_dir}`;
-  const coreOk = have("silero-vad-16k") && haveGroup("runtime");
-  if (!coreOk) { banner("warn", "The core models (voice detection and ONNX Runtime, ~50 MB) are missing: download them in the Models panel.", "core"); $("models-card").open = true; }
-  else clearBanner("core");
+  tDirty = true;
 }
-async function fetchModel(id) {
-  try { await api("/api/models/fetch", { id }); downloading = id; renderModels(); }
-  catch (e) { banner("err", e.message, "dl"); }
+
+/// Downloads run one at a time on the server, so more than one waits here.
+function enqueue(ids) {
+  for (const id of ids) if (!queue.includes(id) && !have(id)) queue.push(id);
+  if (info) renderModels();
+  pumpQueue();
+}
+let dlError = null;    // the last download error shown, so dismissing its notice sticks
+let pumping = false;   // a download request is on its way
+let settleUntil = 0;   // until then, a poll answered before that request may still say "nothing downloading"
+async function pumpQueue() {
+  if (pumping || downloading || !queue.length || performance.now() < settleUntil) return;
+  pumping = true;
+  const id = queue.shift();
+  try {
+    if (!have(id)) {
+      await api("/api/models/fetch", { id });
+      downloading = id;
+      settleUntil = performance.now() + 700;
+      dlError = null;   // the server forgets the last failure when a download starts
+      clearBanner("dl");
+    }
+  } catch (e) {
+    if (/already running/.test(e.message)) queue.unshift(id);   // the server is still busy: try again on a later poll
+    else { queue = []; banner("err", e.message, "dl"); }
+  } finally {
+    pumping = false;
+  }
+  if (info) renderModels();
 }
 
 async function loadInfo() {
   info = await api("/api/info");
-  $("ver").textContent = "v" + info.version + " · test bench";
+  $("ver").textContent = "v" + info.version;
   fillSettings();
   renderModels();
 }
 
 // ---------------------------------------------------------------- poll loop
+const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
+
 async function loop() {
   for (;;) {
+    let r;
     try {
-      const q = `/api/poll?after=${next}` + (session === null ? "" : `&session=${session}`);
-      const r = await api(q);
+      r = await api(`/api/poll?after=${next}` + (session === null ? "" : `&session=${session}`));
+      if (!info || (modelsRev !== null && r.models_rev !== modelsRev)) await loadInfo();
       clearBanner("conn");
+    } catch (e) {
+      banner("err", "Lost contact with sonicdiar-ui (is it still running?): " + e.message, "conn");
+      await pause(1000);
+      continue;
+    }
+    try {
       if (r.session !== session) { session = r.session; resetSession(); tDirty = true; }
       lastElapsed = r.elapsed;
-      for (const ev of r.events) { onEvent(ev); tDirty = true; }
       next = r.from + r.events.length;
-      if (r.phase !== phase) { phase = r.phase; applyPhase(); tDirty = true; }
+      for (const ev of r.events) {
+        try { onEvent(ev); } catch (e) { console.error(e); log(`could not show a "${ev.type}" event: ${e.message}`, "e"); }
+        tDirty = true;
+      }
+      if (r.phase !== phase) {
+        const was = phase;
+        phase = r.phase; applyPhase(); tDirty = true;
+        // Once a session runs, the session details are what matters; settings are locked anyway.
+        if (was === "idle" && tab === "setup") showTab("session");
+        // A start that failed needs a setting changed, so bring the settings back.
+        if (was === "starting" && phase === "idle" && tab === "session") showTab("setup");
+      }
       $("clock").textContent = clock(r.elapsed);
+      document.title = phase === "recording" ? `● ${clock(r.elapsed)} SonicDiar` : phase === "paused" ? "Paused · SonicDiar" : "SonicDiar demo";
       meter("mic", r.levels.mic); meter("system", r.levels.system);
       renderHealth(r.health);
-      if (r.download_error) banner("err", "Download failed: " + r.download_error, "dl");
-      if (r.downloading !== downloading) { downloading = r.downloading; if (info) renderModels(); }
-      if (modelsRev !== null && r.models_rev !== modelsRev) await loadInfo();
+      if (r.download_error !== dlError && performance.now() >= settleUntil) {
+        dlError = r.download_error;
+        clearBanner("dl");
+        if (dlError) { queue = []; banner("err", "Download failed: " + dlError, "dl"); }
+      }
+      const stale = r.downloading === null && performance.now() < settleUntil;
+      if (r.downloading !== downloading && !stale) { downloading = r.downloading; renderModels(); }
       modelsRev = r.models_rev;
+      if (!downloading && queue.length) await pumpQueue();
       if (tDirty) renderTranscript();
       if (logDirty) renderLog();
     } catch (e) {
-      banner("err", "Lost contact with sonicdiar-ui (is it still running?): " + e.message, "conn");
-      await new Promise((ok) => setTimeout(ok, 1000));
+      console.error(e);
+      banner("err", "This page could not show the latest update: " + e.message, "page");
+      await pause(1000);
     }
   }
 }
 
 (async () => {
+  applyLook();
+  showTab(tab);
   applyPhase();
+  renderTranscript();
   try { await loadInfo(); } catch (e) { banner("err", "Could not load settings: " + e.message, "conn"); }
   applyPhase();
+  renderTranscript();
   loop();
 })();
 </script>

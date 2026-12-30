@@ -216,8 +216,9 @@ cargo run --release -p sonicdiar-ui -- --models models
 - `--no-browser`: don't open the browser.
 
 **What the page has:**
-- **Controls:** Start, Pause, Resume and Stop, a session clock, and level meters for the mic and system audio.
-- **Settings:**
+- **A first-run guide:** what the two sources are, which models are downloaded, and one button that downloads what is missing.
+- **Controls:** Start, Pause, Resume and Stop, a session clock, and a level history for the mic and system audio.
+- **Settings** (the Setup tab):
   - language (Auto-detect by default, or one of the 15 languages);
   - speech model (any downloaded Whisper model, or off);
   - IndicConformer;
@@ -226,18 +227,20 @@ cargo run --release -p sonicdiar-ui -- --models models
   - live partial text;
   - echo cancellation;
   - mic gain control;
-  - CPU threads.
+  - CPU threads;
+  - models, with a Download button for missing ones.
 
-  The exact configuration sent to `Session::start` is shown under "Session config".
+  The exact configuration sent to `Session::start` is shown under "Session config" on the Developer tab.
 - **Live transcript:**
   - Both sources are merged on one timeline and grouped into turns per speaker ("Mic · S1", "System · S2"). Click a name to rename the speaker.
   - Partial text is shown in grey until its final arrives.
   - Speaker revisions relabel earlier turns.
   - Pauses are marked in the transcript.
   - After stop, a summary shows whether anything was dropped and where the recording (journal) is.
-  - Copy, Save .txt and Save events (every event, as JSON).
-- **Side panels:**
-  - speakers and their talk time;
-  - models, with a Download button for missing ones;
-  - health once a second;
-  - the event log (device changes, permissions, speech segments, warnings).
+  - Search (press `/`), Copy, and Save as a text file or as every event in JSON.
+- **Side panel:**
+  - **Setup:** the settings above;
+  - **Session:** speakers and their talk time (the eye button highlights one speaker in the transcript), and health once a second;
+  - **Developer:** the session config and the event log (device changes, permissions, speech segments, warnings).
+- **Appearance:** light or dark theme (follows the system by default), transcript text size, and whether times are shown. The choice is kept in the browser.
+- **Narrow windows:** the side panel becomes a drawer, and at phone width the controls move to the bottom edge.
