@@ -84,17 +84,21 @@ written as spoken and a clearly English sentence is written in English.
 
 ## Results
 
-Each sentence on its own, all 15 languages allowed, right language chosen (these use the
-final constants, which were fitted on the same windows; the cross-validated figures above are
-the honest ones for unseen clips):
+Each sentence on its own, all 15 languages allowed, right language chosen. Cross-validated by
+clip: every constant of both rules was fitted without the clips it is tested on.
 
 | | Before | After |
 |---|---|---|
-| Indian languages, 1.3 s | 28 % (25/88) | 72 % (63/88) |
-| Indian languages, 2 s | 61 % (54/88) | 92 % (81/88) |
-| Indian languages, 3 s | 67 % (48/72) | 92 % (66/72) |
-| English, Spanish, French, Chinese, 1.3 to 3 s | 100 % (66/66) | 100 % (66/66) |
-| Whole clips (12.8 s), Indian / others | 98 % / 100 % | 100 % / 100 % |
+| Indian languages, 1.3 s | 28.4 % (25/88) | 71.6 % (63/88) |
+| Indian languages, 2 s | 61.4 % (54/88) | 92.0 % (81/88) |
+| Indian languages, 3 s | 66.7 % (48/72) | 91.7 % (66/72) |
+| Indian languages, whole clips (12.8 s) | 98.5 % (260/264) | 99.6 % (263/264) |
+| English, Spanish, French, Chinese, 1.3 to 3 s | 100 % (66/66) | 98.5 % (65/66) |
+| The same, whole clips | 100 % (76/76) | 100 % (76/76) |
+| Indian-accented English, 2 s | 100 % (24/24) | 100 % (24/24) |
+
+Whole clips of all 15 languages together: 339 of 340 (99.7 %). The whole-clip rows use the
+Whisper probabilities of the October run of `sdctl asr eval` on the same clips.
 
 The three recorded sessions, replayed in order with the session logic (22 clear sentences):
 

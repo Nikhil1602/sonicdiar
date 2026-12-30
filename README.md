@@ -50,12 +50,12 @@ It is written in Rust and has the same API in Rust, C, Python and Node.js.
 
 ## Measured performance
 
-Every number here was measured, and each report describes the method and what is still open. The test machine was a Windows 11 laptop with a Core i5-12450HX, 12 GB of RAM and an RTX 2050 (4 GB) used through Vulkan. The measurements date from October 2026.
+Every number here was measured, and each report describes the method and what is still open. The test machine was a Windows 11 laptop with a Core i5-12450HX, 12 GB of RAM and an RTX 2050 (4 GB) used through Vulkan. The measurements date from October 2026; language detection was measured again in December 2026, after it was reworked.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/key-numbers-dark.png">
-    <img src="docs/images/key-numbers-light.png" width="880" alt="Key numbers: 0 audio frames dropped in a 4-hour recording; 32 MB of memory while recording; 0.5 s to live partial text; 1.8 s to final text after speech ends; 99.2% of clips in the right language; 16% speaker labelling error">
+    <img src="docs/images/key-numbers-light.png" width="880" alt="Key numbers: 0 audio frames dropped in a 4-hour recording; 32 MB of memory while recording; 0.5 s to live partial text; 1.8 s to final text after speech ends; 99.7% of whole clips in the right language, 92% for sentences of 2 seconds; 16% speaker labelling error">
   </picture>
 </p>
 
@@ -65,7 +65,7 @@ Every number here was measured, and each report describes the method and what is
 | Crash recovery | The process was killed after about 30 minutes; the journal recovered 1,794.7 s per source with no gaps | [M2.5](docs/m2.5-report.md) |
 | Voice detection | Frame F1 of 0.976 on clean speech and 0.950 at 0 dB signal-to-noise | [M2](docs/m2-report.md) |
 | Live latency | Partial text after 0.5 s (median) and 2.1 s (95th percentile); final text 1.8 s and 3.1 s after speech ends | [M3](docs/m3-report.md) |
-| Language detection | Right on 99.2% of single clips, and 97–100% of the time for every language in simulated meetings | [M3](docs/m3-report.md) |
+| Language detection | Right on 99.7% of whole clips (about 13 s). For single sentences of 2 s: 92% in the Indian languages and 100% in the others | [Language identification](docs/language-identification.md) |
 | Speaker labels, offline | 15–16% diarization error on AMI meetings, against 40.5% for a plain baseline | [M4](docs/m4-report.md) |
 | Speaker labels, live | Wrong speaker on 6.9% of transcribed speech as first shown, and 5.6% after re-clustering | [M4](docs/m4-report.md) |
 
@@ -97,6 +97,22 @@ Sources: [M2](docs/m2-report.md), [M3](docs/m3-report.md), [M4](docs/m4-report.m
 - **Word error overstates errors in languages that join words.** Character error is 2.9–5.4% for ten of the Indian languages and 14.6% for Tamil.
 
 Details are in the [M3 report](docs/m3-report.md).
+
+### Language detection on short sentences
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/language-id-dark.png">
+    <img src="docs/images/language-id-light.png" width="880" alt="Share of sentences written in the right language, before and after the December 2026 change, one sentence at a time with all 15 languages allowed. Indian languages: 1.3 s, 28.4% to 71.6%; 2 s, 61.4% to 92.0%; 3 s, 66.7% to 91.7%; whole clips of about 13 s, 98.5% to 99.6%. Other languages, 1.3 to 3 s: 100.0% to 98.5%">
+  </picture>
+</p>
+
+- **Live sentences are short.** In three recorded sessions the voice detector cut the speech into sentences of 0.7 to 3 s, 19 of 26 under 2 s. Earlier tests used whole clips of about 13 s.
+- **Two engines decide together.** On a short sentence Whisper hears Gujarati or Hindi as English, Chinese or Spanish. Auto now weighs Whisper's guess against how well IndicConformer's languages explain the sentence, and IndicConformer then picks the Indian language.
+- **A mixed session.** Three recorded sessions of Gujarati, Hindi and English were replayed through the rules: 20 of 22 clear sentences came out in the right language, against 8 before, and all 22 with the three languages picked and `mixed_speech` set to `"native"`.
+- **Under about 1.5 s it is still wrong more than one time in four.** Naming the meeting's languages (`languages`) is the strongest remedy.
+
+The chart's figures come from clips the rules were not fitted on; the recorded sessions informed two of the settings. Details are in [Language identification on short sentences](docs/language-identification.md).
 
 ## Quick start
 
@@ -228,7 +244,8 @@ docs/               architecture proposal, roadmap, milestone reports
 | Whisper large-v3-turbo (whisper.cpp; GPU through Vulkan, or CPU) | English, Chinese, Spanish, French |
 | IndicConformer-600M (ONNX Runtime, CPU) with a word language model per language | Bengali, Gujarati, Hindi, Kannada, Malayalam, Marathi, Punjabi, Tamil, Telugu, Odia, Urdu |
 
-- **Auto is the default.** Whisper identifies the language first, then IndicConformer decides within the Indian languages. A per-meeting language memory steadies the choice.
+- **Auto is the default.** The two engines decide together whether a sentence is in an Indian language. IndicConformer then picks which one, and Whisper picks among the others. A per-meeting language memory steadies the choice, and naming the meeting's languages (`languages`) narrows it.
+- **Mixed speech can lean towards the Indian language.** With `mixed_speech: "native"`, a sentence that could be either is written in the Indian language; clearly English sentences stay English.
 - **Urdu speech in Auto is written in Hindi script.** Choose Urdu to get Urdu script.
 - **English words inside Indian speech are written in that language's script.**
 - **Spoken numbers become digits** in 10 Indian languages (all but Kannada).
@@ -422,6 +439,7 @@ SonicDiar is at version 0.1.0. Each milestone ended with a report giving the mea
 - **GPU acceleration** is a build option through Vulkan. The release builds run Whisper on the CPU, and no Metal option is exposed for macOS yet.
 - **Model choice is manual.** The default Whisper model is 2–3 times slower than real time on a laptop CPU, so CPU-only machines should use Whisper `small`.
 - **IndicConformer uses about 2.4 GB of memory.**
+- **Very short sentences can land in the wrong language.** Under about 1.5 s, more than one sentence in four does when all 15 languages are allowed.
 - **The 4-hour run covered capture and processing.** An 8-hour run with transcription and speaker labels is still planned.
 - **Speaker labels were scored on four English AMI meetings** (92 minutes).
 - **Releases are on GitHub only**, not on PyPI, npm or crates.io.
@@ -436,6 +454,7 @@ The plan from M2.5 on, including the cross-platform backend contract and the tes
 | [Roadmap](docs/roadmap.md) | Scope, the capture backend contract, milestones, test strategy |
 | [Architecture proposal](docs/architecture-proposal.md) | The original design and component choices |
 | [Whisper on a CPU](docs/asr-speed.md) | Shortened encoder windows and what they changed |
+| [Language identification](docs/language-identification.md) | Why short sentences were written in the wrong language, what changed, the measurements |
 | Milestone reports | [M0](docs/m0-report.md) · [M1](docs/m1-report.md) · [M2](docs/m2-report.md) · [M2.5](docs/m2.5-report.md) · [M3](docs/m3-report.md) · [M4](docs/m4-report.md) · [M6](docs/m6-report.md) · [M7](docs/m7-report.md) · [M8](docs/m8-report.md) |
 
 ## Licence
