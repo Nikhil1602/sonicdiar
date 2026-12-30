@@ -352,10 +352,27 @@ impl AsrRunner {
         let written =
             |l: Language| crate::auto::same_speech_target(l, &self.cfg.same_speech, &candidates);
         let session = &mut self.sessions[job.source as usize];
-        if job.kind == JobKind::Partial
-            && let Some(l) = session.current()
-        {
-            return Ok((written(l), Vec::new()));
+        if job.kind == JobKind::Partial {
+            let current = session.current();
+            // A partial takes the session's language without a detection. A glance at the
+            // audio corrects that when the speaker has clearly changed language, so the live
+            // text does not stay in the old one (and on the slow engine) until the sentence
+            // ends.
+            if let Some(d) = self.detector.as_ref()
+                && let Some((l, sure)) = d.glance(audio, &candidates).map_err(|e| e.to_string())?
+            {
+                let needed = match current {
+                    Some(c) if c == l => 0.5,
+                    Some(_) => 0.9,
+                    None => 0.7,
+                };
+                if sure >= needed {
+                    return Ok((written(l), Vec::new()));
+                }
+            }
+            if let Some(l) = current {
+                return Ok((written(l), Vec::new()));
+            }
         }
         let detector = self
             .detector
@@ -398,6 +415,9 @@ impl AsrRunner {
                 .map_err(|e| e.to_string())
         });
         let compute_ms = t0.elapsed().as_millis() as u64;
+        if job.kind == JobKind::Partial {
+            self.core.partial_cost(job.source, compute_ms);
+        }
         match result {
             Ok(t) => {
                 if let (JobKind::Final { .. }, Some(tracker)) = (job.kind, self.speakers.as_mut()) {

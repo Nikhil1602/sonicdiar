@@ -65,6 +65,7 @@ Every number here was measured, and each report describes the method and what is
 | Crash recovery | The process was killed after about 30 minutes; the journal recovered 1,794.7 s per source with no gaps | [M2.5](docs/m2.5-report.md) |
 | Voice detection | Frame F1 of 0.976 on clean speech and 0.950 at 0 dB signal-to-noise | [M2](docs/m2-report.md) |
 | Live latency | Partial text after 0.5 s (median) and 2.1 s (95th percentile); final text 1.8 s and 3.1 s after speech ends | [M3](docs/m3-report.md) |
+| Text on screen, as live | Final text 0.56 s (median) after a sentence ends and first live text 0.72 s after it begins, for a recorded session of 13 short sentences replayed at speed with IndicConformer on 4 CPU threads | [How soon the text appears](docs/live-latency.md) |
 | Language detection | Right on 99.7% of whole clips (about 13 s). For single sentences of 2 s: 92% in the Indian languages and 100% in the others | [Language identification](docs/language-identification.md) |
 | Speaker labels, offline | 15–16% diarization error on AMI meetings, against 40.5% for a plain baseline | [M4](docs/m4-report.md) |
 | Speaker labels, live | Wrong speaker on 6.9% of transcribed speech as first shown, and 5.6% after re-clustering | [M4](docs/m4-report.md) |
@@ -259,7 +260,7 @@ On Windows, building with Whisper (whisper.cpp) also needs:
 - libclang, with `LIBCLANG_PATH` set to its folder;
 - the release-flag fix in `tools/dev/env-windows.sh`, which you source in Git Bash before building (in PowerShell: `. tools\dev\env-windows.ps1`, which also selects the MSVC toolchain when rustup's default is GNU).
 
-GPU builds also need the Vulkan SDK (`VULKAN_SDK`), and are built with `--features vulkan`.
+GPU builds also need the Vulkan SDK (`VULKAN_SDK`), and are built with `--features vulkan`. On Windows they also need a short build folder, because MSBuild cannot write paths longer than 260 characters: source the script with `gpu` (`. tools\dev\env-windows.ps1 gpu`, or `. tools/dev/env-windows.sh gpu`), which sets `CARGO_TARGET_DIR` to a folder at the root of the drive.
 
 On Linux (Ubuntu/Debian package names), building needs CMake, clang (libclang) and `libpulse0` (present on every desktop; `libpulse-dev` also works). Capture needs a running PulseAudio or PipeWire (`pipewire-pulse`) server, which desktops have. To run the Linux capture tests on your own machine (they add and remove virtual devices on the running server): `tools/ci/linux-audio-e2e.sh existing`.
 
@@ -455,6 +456,7 @@ The plan from M2.5 on, including the cross-platform backend contract and the tes
 | [Architecture proposal](docs/architecture-proposal.md) | The original design and component choices |
 | [Whisper on a CPU](docs/asr-speed.md) | Shortened encoder windows and what they changed |
 | [Language identification](docs/language-identification.md) | Why short sentences were written in the wrong language, what changed, the measurements |
+| [How soon the text appears](docs/live-latency.md) | The delays between speech and text, what changed, how to measure them |
 | Milestone reports | [M0](docs/m0-report.md) · [M1](docs/m1-report.md) · [M2](docs/m2-report.md) · [M2.5](docs/m2.5-report.md) · [M3](docs/m3-report.md) · [M4](docs/m4-report.md) · [M6](docs/m6-report.md) · [M7](docs/m7-report.md) · [M8](docs/m8-report.md) |
 
 ## Licence

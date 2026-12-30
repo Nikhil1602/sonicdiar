@@ -226,7 +226,7 @@ cargo run --release -p sonicdiar-ui -- --models models
   - language (Auto-detect by default, or one of the 15 languages);
   - the languages in this meeting, which narrow Auto;
   - mixed speech: left to Auto, or leaning towards the Indian language ("Keep the words as spoken");
-  - Whisper on the graphics card, in a build with GPU support (`--features vulkan`), and which card;
+  - Whisper on the graphics card, in a build with GPU support (`--features vulkan`; on by default there), and which card;
   - speech model (any downloaded Whisper model, or off);
   - IndicConformer (on by default when it is installed; the page shows whether its language models were found);
   - microphone and system audio device (both can also be switched while recording);

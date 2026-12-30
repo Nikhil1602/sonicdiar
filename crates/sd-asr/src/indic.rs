@@ -301,7 +301,7 @@ impl IndicConformer {
             ctc: session(&dir.join("ctc_decoder.onnx"), 1)?,
             rnnt,
         };
-        Ok(Self {
+        let model = Self {
             sessions: Mutex::new(sessions),
             decoding: cfg.decoding,
             lm: cfg.lm,
@@ -312,7 +312,13 @@ impl IndicConformer {
             window,
             mel,
             last: Mutex::new(None),
-        })
+        };
+        // The first run of the encoder is several times slower than the rest (measured: the
+        // first sentence of a session appeared 1.4 s after it ended, the others 0.55 s). It is
+        // spent here, on a second of silence, instead of on the first words of a session.
+        let _ = model.logits(&vec![0.0f32; 16_000]);
+        *model.last.lock().expect("not poisoned") = None;
+        Ok(model)
     }
 
     /// Log-mel features, [N_MELS × frames] row-major, normalized per band.
@@ -819,13 +825,43 @@ impl IndicConformer {
     /// ([`crate::langfit`]), then the candidates are compared. The scores do not depend on
     /// the candidates, so a narrower list only renormalizes.
     pub fn detect(&self, pcm: &[f32], allowed: &[Language]) -> Result<Vec<(Language, f32)>> {
-        let known = self.languages();
+        let (known, fits) = self.fits(pcm)?;
         let candidates: Vec<usize> = (0..known.len())
             .filter(|&i| allowed.contains(&known[i]))
             .collect();
-        if candidates.is_empty() {
-            return Ok(Vec::new());
-        }
+        let scores: Vec<f32> = candidates.iter().map(|&i| fits[i].score()).collect();
+        let mut out: Vec<(Language, f32)> = candidates
+            .iter()
+            .map(|&i| known[i])
+            .zip(crate::langfit::posterior(&scores))
+            .collect();
+        out.sort_by(|a, b| b.1.total_cmp(&a.1));
+        Ok(out)
+    }
+
+    /// True when the utterance is unmistakably in one of this model's languages: among all
+    /// of them, the best one (Hindi and Urdu counted together) has a probability of 0.9 or
+    /// more and a quarter or more of the non-blank mass.
+    ///
+    /// Measured on sentences of 1.3 to 3 s (docs/language-identification.md): none of 242 in
+    /// English, Spanish, French or Chinese passed, and 36 % of 760 in the Indian languages
+    /// did, for which Whisper's opinion is then not needed.
+    pub fn unmistakable(&self, pcm: &[f32]) -> Result<bool> {
+        let (known, fits) = self.fits(pcm)?;
+        let scores: Vec<f32> = fits.iter().map(|f| f.score()).collect();
+        let pairs = |values: Vec<f32>| -> f32 {
+            let mut v: Vec<(Language, f32)> = known.iter().copied().zip(values).collect();
+            crate::auto::fold_same_speech(&mut v);
+            v.first().map_or(0.0, |p| p.1)
+        };
+        let probability = pairs(crate::langfit::posterior(&scores));
+        let share = pairs(fits.iter().map(|f| f.share).collect());
+        Ok(probability >= 0.9 && share >= 0.25)
+    }
+
+    /// Every language of the model with its fit to the utterance.
+    fn fits(&self, pcm: &[f32]) -> Result<(Vec<Language>, Vec<crate::langfit::LanguageFit>)> {
+        let known = self.languages();
         let logits = self.logits(pcm)?;
         let tokens: Vec<&[usize]> = known
             .iter()
@@ -835,14 +871,7 @@ impl IndicConformer {
             })
             .collect();
         let fits = crate::langfit::language_fits(&logits.data, logits.vocab, self.blank, &tokens);
-        let scores: Vec<f32> = candidates.iter().map(|&i| fits[i].score()).collect();
-        let mut out: Vec<(Language, f32)> = candidates
-            .iter()
-            .map(|&i| known[i])
-            .zip(crate::langfit::posterior(&scores))
-            .collect();
-        out.sort_by(|a, b| b.1.total_cmp(&a.1));
-        Ok(out)
+        Ok((known, fits))
     }
 
     /// The shared blank's position in the joint vocabulary.

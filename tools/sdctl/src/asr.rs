@@ -236,6 +236,16 @@ pub struct AsrArgs {
     /// Also print partial results.
     #[arg(long)]
     pub partials: bool,
+    /// Streaming policy, for measurements: new audio between two partials (ms).
+    #[arg(long)]
+    pub partial_interval_ms: Option<u64>,
+    /// Streaming policy, for measurements: audio before the first partial (ms).
+    #[arg(long)]
+    pub min_partial_ms: Option<u64>,
+    /// Streaming policy, for measurements: how far the system stream must be past a mic
+    /// sentence before it is shown (ms; it was 4000 until December 2026).
+    #[arg(long)]
+    pub bleed_lookahead_ms: Option<u64>,
     /// Speaker diarization of the transcripts (per source), with revisions.
     #[arg(long)]
     pub diarize: bool,
@@ -272,11 +282,22 @@ impl AsrArgs {
             },
             self.asr_threads,
         )?;
+        let mut stream = sd_asr::stream::StreamConfig::default();
+        if let Some(v) = self.partial_interval_ms {
+            stream.partial_interval_ms = v;
+        }
+        if let Some(v) = self.min_partial_ms {
+            stream.min_partial_ms = v;
+        }
+        if let Some(v) = self.bleed_lookahead_ms {
+            stream.bleed_lookahead_ms = v;
+        }
         Ok(Some(sd_engine::AsrSetup {
             config: sd_asr::runner::AsrConfig {
                 language: self.language.parse()?,
                 allowed: engines.supported.clone(),
                 partials: self.partials,
+                stream,
                 ..Default::default()
             },
             router: engines.router,

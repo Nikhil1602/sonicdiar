@@ -210,6 +210,44 @@ pub mod diarization {
     }
 }
 
+/// Notices when recognition cannot keep up with the speech, and says so once: the text then
+/// appears later and later, and nothing else tells the application why.
+#[derive(Debug, Default)]
+struct Behind {
+    /// Finals in a row whose text was ready this late or later.
+    late: u32,
+    warned: bool,
+}
+
+impl Behind {
+    /// A sentence's text ready this long after the sentence ended counts as late.
+    const LATE_MS: u64 = 5_000;
+    /// This many late sentences in a row, or one that is this late, is not a hiccup.
+    const IN_A_ROW: u32 = 3;
+    const FAR_BEHIND_MS: u64 = 20_000;
+
+    /// `latency_ms`: from the end of a sentence to its text. The warning, the first time
+    /// recognition is found to be behind.
+    fn note(&mut self, latency_ms: u64) -> Option<String> {
+        if latency_ms < Self::LATE_MS {
+            self.late = 0;
+            return None;
+        }
+        self.late += 1;
+        if self.warned || (self.late < Self::IN_A_ROW && latency_ms < Self::FAR_BEHIND_MS) {
+            return None;
+        }
+        self.warned = true;
+        Some(format!(
+            "Transcription is {} s behind the speech: on this machine recognition takes longer \
+             than the speech lasts. A large Whisper model needs a graphics card (a build with \
+             GPU support); on a processor alone, use Whisper small. Naming the session's \
+             languages also spares Whisper the sentences IndicConformer can take.",
+            latency_ms / 1000
+        ))
+    }
+}
+
 /// Starts the recognition thread; its events become [`RecorderEvent::Asr`].
 pub(crate) fn spawn_asr(
     setup: AsrSetup,
@@ -224,7 +262,17 @@ pub(crate) fn spawn_asr(
             if let Some(factory) = &setup.speakers {
                 runner = runner.with_speakers(factory());
             }
+            let mut behind = Behind::default();
             runner.run_with(inputs, |e| {
+                if let sd_asr::runner::AsrEvent::Timing {
+                    partial: false,
+                    latency_ms,
+                    ..
+                } = &e
+                    && let Some(message) = behind.note(*latency_ms)
+                {
+                    let _ = events.send(RecorderEvent::Warning { message });
+                }
                 let _ = events.send(RecorderEvent::Asr(e));
             });
         })
@@ -1031,6 +1079,21 @@ fn journal_thread(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn recognition_that_falls_behind_is_reported_once() {
+        let mut b = super::Behind::default();
+        assert_eq!(b.note(600), None);
+        assert_eq!(b.note(6_000), None, "one late sentence is a hiccup");
+        assert_eq!(b.note(900), None);
+        assert_eq!(b.note(6_000), None);
+        assert_eq!(b.note(7_000), None);
+        let w = b.note(9_000).expect("three in a row");
+        assert!(w.contains("9 s behind"), "{w}");
+        assert_eq!(b.note(30_000), None, "said once");
+        let mut b = super::Behind::default();
+        assert!(b.note(25_000).is_some(), "far behind at once");
+    }
+
     use super::*;
     use sd_core::BlockFlags;
     use sd_core::ring::audio_ring;

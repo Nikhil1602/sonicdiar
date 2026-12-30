@@ -43,6 +43,10 @@ pub struct Args {
     /// Write final transcripts to this TSV.
     #[arg(long)]
     transcript: Option<PathBuf>,
+    /// Feed the journal at the speed it was recorded, as a live session does, and report how
+    /// long after each sentence its text was shown (use with --partials for the live text).
+    #[arg(long)]
+    paced: bool,
 }
 
 pub fn run(args: Args) -> CliResult {
@@ -96,6 +100,8 @@ pub fn run(args: Args) -> CliResult {
     let started = Instant::now();
     let mut outputs: [Vec<f32>; 2] = [Vec::new(), Vec::new()];
     let mut events = Vec::new();
+    let mut first_host = None;
+    let mut shown = Shown::default();
     loop {
         let Some(i) = (0..heads.len())
             .filter(|&i| heads[i].is_some())
@@ -105,6 +111,13 @@ pub fn run(args: Args) -> CliResult {
         };
         let b = heads[i].take().unwrap();
         let (source, fmt) = (iters[i].0, formats[i].1);
+        if args.paced {
+            let t0 = *first_host.get_or_insert(b.meta.host_time.as_ns());
+            let due = std::time::Duration::from_nanos(b.meta.host_time.as_ns().saturating_sub(t0));
+            if let Some(wait) = due.checked_sub(started.elapsed()) {
+                std::thread::sleep(wait);
+            }
+        }
         buf.clear();
         buf.extend(b.samples.iter().map(|&v| sd_journal::i16_to_f32(v)));
         if source == Source::Mic {
@@ -115,6 +128,9 @@ pub fn run(args: Args) -> CliResult {
         let (a, e) = p.drain();
         for c in a {
             outputs[c.source as usize].extend_from_slice(&c.samples);
+        }
+        if args.paced {
+            shown.note(&e, started.elapsed().as_secs_f64());
         }
         events.extend(e);
     }
@@ -161,6 +177,9 @@ pub fn run(args: Args) -> CliResult {
     }
     if args.asr.enabled() {
         println!("{}", asr_stats.summary());
+        if args.paced {
+            shown.print();
+        }
         if let Some(path) = &args.transcript {
             asr_stats.write_tsv(path)?;
         }
@@ -196,6 +215,79 @@ pub fn run(args: Args) -> CliResult {
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// With --paced: when each text was shown, against the audio's own clock.
+#[derive(Default)]
+struct Shown {
+    /// (source, sentence end in s, text shown this long after it ended, text).
+    finals: Vec<(sd_asr::stream::Source, f64, f64, String)>,
+    /// Utterances that had a partial, and how long after their start the first one was shown.
+    first_partial: std::collections::BTreeMap<(usize, u64), f64>,
+}
+
+impl Shown {
+    fn note(&mut self, events: &[RecorderEvent], now_s: f64) {
+        use sd_asr::runner::AsrEvent;
+        use sd_asr::stream::Output;
+        let secs = |samples: u64| samples as f64 / 16_000.0;
+        for ev in events {
+            match ev {
+                RecorderEvent::Asr(AsrEvent::Transcript(Output::Final {
+                    source,
+                    end,
+                    text,
+                    ..
+                })) => self
+                    .finals
+                    .push((*source, secs(*end), now_s - secs(*end), text.clone())),
+                RecorderEvent::Asr(AsrEvent::Transcript(Output::Partial {
+                    source,
+                    id,
+                    start,
+                    ..
+                })) => {
+                    self.first_partial
+                        .entry((*source as usize, *id))
+                        .or_insert(now_s - secs(*start));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn print(&self) {
+        let quantile = |v: &mut Vec<f64>, q: f64| -> f64 {
+            v.sort_by(f64::total_cmp);
+            v.get(((v.len() as f64 - 1.0) * q).round() as usize)
+                .copied()
+                .unwrap_or(f64::NAN)
+        };
+        println!("as live (--paced):");
+        for (source, end, after, text) in &self.finals {
+            let short: String = text.chars().take(48).collect();
+            println!(
+                "  {:<6} sentence ended at {end:7.2} s, text shown {after:5.2} s later  {short}",
+                format!("{source:?}")
+            );
+        }
+        let mut finals: Vec<f64> = self.finals.iter().map(|f| f.2).collect();
+        let mut partials: Vec<f64> = self.first_partial.values().copied().collect();
+        println!(
+            "  final text: median {:.2} s, worst {:.2} s after the sentence ended ({} sentences)",
+            quantile(&mut finals, 0.5),
+            quantile(&mut finals, 1.0),
+            finals.len()
+        );
+        if !partials.is_empty() {
+            println!(
+                "  first live text: median {:.2} s, worst {:.2} s after the sentence began ({} sentences)",
+                quantile(&mut partials, 0.5),
+                quantile(&mut partials, 1.0),
+                partials.len()
+            );
+        }
+    }
 }
 
 #[derive(Default)]

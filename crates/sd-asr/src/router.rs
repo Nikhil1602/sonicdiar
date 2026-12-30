@@ -17,6 +17,19 @@ pub trait Recognizer: Send + Sync {
 pub trait LanguageDetector: Send + Sync {
     /// Probabilities over the allowed languages it can identify, highest first.
     fn detect(&self, pcm: &[f32], allowed: &[Language]) -> Result<Vec<(Language, f32)>>;
+
+    /// True when the utterance is unmistakably in one of this detector's own languages, so
+    /// that a cascade need not ask its other stage. Default: never.
+    fn unmistakable(&self, _pcm: &[f32]) -> Result<bool> {
+        Ok(false)
+    }
+
+    /// A cheap guess for text that is about to be replaced (partial results): the likeliest
+    /// allowed language among those this detector tells apart cheaply, and how sure it is of
+    /// its best language overall. `None`: it has nothing cheaper than [`Self::detect`].
+    fn glance(&self, _pcm: &[f32], _allowed: &[Language]) -> Result<Option<(Language, f32)>> {
+        Ok(None)
+    }
 }
 
 /// Chooses the engine for each language: the first engine in `preference` order that supports
@@ -118,6 +131,19 @@ impl LanguageDetector for crate::indic::IndicConformer {
         let mut probs = crate::indic::IndicConformer::detect(self, pcm, allowed)?;
         crate::auto::fold_same_speech(&mut probs);
         Ok(probs)
+    }
+
+    fn unmistakable(&self, pcm: &[f32]) -> Result<bool> {
+        crate::indic::IndicConformer::unmistakable(self, pcm)
+    }
+
+    fn glance(&self, pcm: &[f32], allowed: &[Language]) -> Result<Option<(Language, f32)>> {
+        let all = LanguageDetector::detect(self, pcm, &self.languages())?;
+        let sure = all.first().map_or(0.0, |p| p.1);
+        Ok(all
+            .iter()
+            .find(|(l, _)| allowed.contains(l))
+            .map(|&(l, _)| (l, sure)))
     }
 }
 
@@ -244,6 +270,11 @@ impl LanguageDetector for CascadeDetector {
         if group.len() == allowed.len() {
             return Ok(within);
         }
+        // Unmistakably a group language: the first stage is not asked. Whisper's language
+        // guess costs as much as transcribing a short sentence, and on a CPU that is seconds.
+        if self.second.unmistakable(pcm)? {
+            return Ok(within);
+        }
         // The first stage is asked about every language, not only the allowed ones: the rule
         // was fitted on its probabilities over all of them.
         let first = self.first.detect(pcm, &Language::ALL)?;
@@ -281,6 +312,17 @@ impl LanguageDetector for CascadeDetector {
             .collect();
         out.sort_by(|a, b| b.1.total_cmp(&a.1));
         Ok(out)
+    }
+
+    /// The second stage alone: cheap (its encoder pass is reused if the text is then decoded
+    /// in one of its languages), and enough for a partial result.
+    fn glance(&self, pcm: &[f32], allowed: &[Language]) -> Result<Option<(Language, f32)>> {
+        let second = self.second.detect(pcm, &self.refined)?;
+        let sure = second.first().map_or(0.0, |p| p.1);
+        Ok(second
+            .iter()
+            .find(|(l, _)| allowed.contains(l))
+            .map(|&(l, _)| (l, sure)))
     }
 }
 
@@ -347,7 +389,8 @@ mod tests {
         }
     }
 
-    /// A detector that counts how often it is asked.
+    /// A detector that counts how often it is asked; "unmistakable" when its best
+    /// probability is 0.99 or more.
     struct Counting(std::sync::atomic::AtomicUsize, FixedLid);
     impl Counting {
         fn new(probs: Vec<(Language, f32)>) -> Arc<Self> {
@@ -361,6 +404,9 @@ mod tests {
         fn detect(&self, pcm: &[f32], allowed: &[Language]) -> Result<Vec<(Language, f32)>> {
             self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             self.1.detect(pcm, allowed)
+        }
+        fn unmistakable(&self, _: &[f32]) -> Result<bool> {
+            Ok(self.1.0.iter().any(|p| p.1 >= 0.99))
         }
     }
 
@@ -514,6 +560,34 @@ mod tests {
             vec![(Odia, 0.9), (Hindi, 0.1)],
         );
         assert_eq!(top(&c, &[English, Hindi, Odia]).0, Odia);
+    }
+
+    #[test]
+    fn an_unmistakable_group_sentence_does_not_cost_the_first_stage() {
+        let (c, first, second) = cascade(
+            vec![(English, 0.9), (Hindi, 0.1)],
+            vec![(Gujarati, 0.995), (Hindi, 0.005)],
+        );
+        let (lang, p) = top(&c, &[English, Hindi, Gujarati]);
+        assert_eq!(lang, Gujarati);
+        assert!(p > 0.99);
+        assert_eq!(first.calls(), 0, "Whisper is not asked");
+        assert_eq!(second.calls(), 1);
+    }
+
+    #[test]
+    fn a_glance_asks_only_the_second_stage() {
+        let (c, first, second) = cascade(
+            vec![(English, 1.0)],
+            vec![(Gujarati, 0.7), (Hindi, 0.2), (Marathi, 0.1)],
+        );
+        // Gujarati is not allowed: the best allowed one, with the stage's own certainty.
+        assert_eq!(
+            c.glance(&[], &[English, Hindi]).unwrap(),
+            Some((Hindi, 0.7))
+        );
+        assert_eq!(c.glance(&[], &[English, French]).unwrap(), None);
+        assert_eq!((first.calls(), second.calls()), (0, 2));
     }
 
     #[test]

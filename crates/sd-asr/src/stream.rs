@@ -6,15 +6,18 @@
 //!
 //! **Policy.**
 //! * While a speech segment is open, a **partial** decodes the segment so far, at most every
-//!   `partial_interval_ms` of new audio. Only the newest partial per source matters; it is
-//!   never queued behind another.
+//!   `partial_interval_ms` of new audio, and no more often than the engine can afford
+//!   ([`StreamCore::partial_cost`]). Only the newest partial per source matters; it is never
+//!   queued behind another.
 //! * When the segment ends, a **final** decodes it. Finals are never dropped and run before
 //!   partials.
 //! * Segments are cut at `max_segment_ms` (Whisper's window is 30 s), at the quietest
 //!   100 ms in the last `split_search_ms`, even while speech continues.
-//! * **Mic finals** are held until the system stream has moved `bleed::WINDOW_MS` past them,
-//!   then checked against nearby system text with [`crate::bleed`]. A bleed match becomes
-//!   [`Output::Dropped`] (kept for diagnostics, not shown as a transcript).
+//! * **Mic finals** are held until the system stream has moved `bleed_lookahead_ms` past
+//!   them and every system segment that began by then is decoded, then checked against nearby
+//!   system text with [`crate::bleed`]. A bleed match becomes [`Output::Dropped`] (kept for
+//!   diagnostics, not shown as a transcript). Without system audio the hold ends on the mic's
+//!   own clock.
 //!
 //! Positions are 16 kHz sample indices on each source's processed timeline. Mic and system
 //! timelines are aligned by the processing stage to within the reference alignment
@@ -42,9 +45,16 @@ impl Source {
 
 #[derive(Debug, Clone, Copy)]
 pub struct StreamConfig {
+    /// New audio between two partials of a segment, at least (see [`StreamCore::partial_cost`]).
     pub partial_interval_ms: u64,
     /// No partial before the open segment has this much audio.
     pub min_partial_ms: u64,
+    /// How far past a mic final the system stream must be before the final is checked for
+    /// bleed and shown. Leaked far-end speech is in the system stream while the microphone
+    /// hears it, never later, so this only has to cover the two streams arriving out of step
+    /// and the voice detector's onset. It was `bleed::WINDOW_MS` (4 s), which made every
+    /// sentence spoken into the microphone appear 4 s late.
+    pub bleed_lookahead_ms: u64,
     pub max_segment_ms: u64,
     pub split_search_ms: u64,
     /// Audio kept per source for decoding (must exceed `max_segment_ms` plus queueing delay).
@@ -54,8 +64,9 @@ pub struct StreamConfig {
 impl Default for StreamConfig {
     fn default() -> Self {
         Self {
-            partial_interval_ms: 1_000,
-            min_partial_ms: 800,
+            partial_interval_ms: 500,
+            min_partial_ms: 500,
+            bleed_lookahead_ms: 500,
             max_segment_ms: 28_000,
             split_search_ms: 5_000,
             keep_audio_ms: 120_000,
@@ -132,6 +143,11 @@ struct Lane {
     next_id: u64,
     finals: VecDeque<Job>,
     partial_due: bool,
+    /// New audio between partials that the engine can afford, in samples (0: no measurement
+    /// yet); see [`StreamCore::partial_cost`].
+    partial_every: u64,
+    /// What the previous partial cost, in ms.
+    last_partial_cost: u64,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -164,6 +180,9 @@ pub struct StreamCore {
     /// Set by [`StreamCore::finish`]: finals no longer wait for their audio.
     closing: bool,
 }
+
+/// The longest wait between two partials of a segment, however slow the engine.
+pub const MAX_PARTIAL_INTERVAL_MS: u64 = 5_000;
 
 fn ms(ms: u64) -> u64 {
     ms * RATE / 1000
@@ -211,7 +230,8 @@ impl StreamCore {
             let lane = &mut self.lanes[source.idx()];
             if let Some(o) = lane.open
                 && lane.end().saturating_sub(o.start) >= ms(self.cfg.min_partial_ms)
-                && lane.end().saturating_sub(o.last_partial_end) >= ms(self.cfg.partial_interval_ms)
+                && lane.end().saturating_sub(o.last_partial_end)
+                    >= ms(self.cfg.partial_interval_ms).max(lane.partial_every)
             {
                 lane.partial_due = true;
             }
@@ -374,9 +394,11 @@ impl StreamCore {
                 }
             }
             JobKind::Final { .. } if job.source == Source::Mic => {
+                self.ease_partials(job.source);
                 self.held.push_back(HeldFinal { job, transcript });
             }
             JobKind::Final { echo_unverified } => {
+                self.ease_partials(job.source);
                 if !transcript.text.is_empty() {
                     self.system_text
                         .push_back((job.start, job.end, transcript.text.clone()));
@@ -395,11 +417,39 @@ impl StreamCore {
         out
     }
 
+    /// Tells the policy what the last partial of `source` cost, so that partials adapt to the
+    /// engine and the machine: the next one waits for twice as much new audio as a partial
+    /// costs (at least `partial_interval_ms`, at most [`MAX_PARTIAL_INTERVAL_MS`]), which
+    /// leaves the engine half of its time for finals. A fast engine refreshes the text twice
+    /// a second; one that needs 2 s for a partial refreshes it every 4 s instead of falling
+    /// behind.
+    ///
+    /// The cost counted is the smaller of the last two, so one slow run (the first use of a
+    /// model, a busy moment) changes nothing, and every final eases the wait by a quarter, so
+    /// a slowdown that has passed is forgotten even if no long sentence comes to measure again.
+    pub fn partial_cost(&mut self, source: Source, compute_ms: u64) {
+        let lane = &mut self.lanes[source.idx()];
+        let cost = compute_ms.min(lane.last_partial_cost);
+        lane.last_partial_cost = compute_ms;
+        lane.partial_every = ms((2 * cost).min(MAX_PARTIAL_INTERVAL_MS));
+    }
+
+    fn ease_partials(&mut self, source: Source) {
+        let lane = &mut self.lanes[source.idx()];
+        lane.partial_every = lane.partial_every * 3 / 4;
+    }
+
     /// Releases held mic finals whose bleed check can be decided (all of them if `force`).
     pub fn release_held(&mut self, force: bool) -> Vec<Output> {
         let window = ms(bleed::WINDOW_MS as u64);
+        let ahead = ms(self.cfg.bleed_lookahead_ms);
+        let mic_end = self.lanes[Source::Mic.idx()].end();
         let sys = &self.lanes[Source::System.idx()];
         let sys_end = sys.end();
+        // No system audio at all (the source is off), or it has stopped arriving: the check
+        // cannot wait for it, so it waits on the mic's own clock instead.
+        let sys_absent = sys.base == 0 && sys.audio.is_empty();
+        let patience = if sys_absent { ahead } else { window };
         // System audio that may still turn into text near a held final: an open segment, or
         // finals not decoded yet.
         let sys_pending_from = sys
@@ -411,8 +461,9 @@ impl StreamCore {
         let mut out = Vec::new();
         while let Some(h) = self.held.front() {
             let decidable = force
-                || (sys_end >= h.job.end + window
-                    && sys_pending_from.is_none_or(|s| s > h.job.end + window));
+                || (sys_end >= h.job.end + ahead
+                    && sys_pending_from.is_none_or(|s| s > h.job.end + ahead))
+                || (sys_end < h.job.end + ahead && mic_end >= h.job.end + patience);
             if !decidable {
                 break;
             }
@@ -609,7 +660,11 @@ mod tests {
 
     #[test]
     fn partials_then_final_in_order() {
-        let mut c = StreamCore::new(StreamConfig::default());
+        let mut c = StreamCore::new(StreamConfig {
+            partial_interval_ms: 1_000,
+            min_partial_ms: 800,
+            ..StreamConfig::default()
+        });
         c.speech_start(Source::System, 0);
         let mut t = feed(&mut c, Source::System, 0, 0.5, 0.1);
         assert_eq!(c.next_job(), None, "no partial before 0.8 s");
@@ -714,13 +769,112 @@ mod tests {
             out.is_empty(),
             "mic final held until the system stream moves on: {out:?}"
         );
-        // Once the system stream is 4 s past the mic final, the check runs.
+        // Once the system stream is past the mic final by the look-ahead, the check runs.
         feed(&mut c, Source::System, ms(4_000), 4.5, 0.0);
         let out = c.release_held(false);
         assert!(
             matches!(out.as_slice(), [Output::Dropped { .. }]),
             "{out:?}"
         );
+    }
+
+    #[test]
+    fn a_mic_final_shows_as_soon_as_the_system_side_is_known_to_be_quiet() {
+        let mut c = StreamCore::new(StreamConfig::default());
+        // Both streams run; nobody speaks on the system side.
+        feed(&mut c, Source::System, 0, 3.2, 0.0);
+        feed(&mut c, Source::Mic, 0, 3.2, 0.1);
+        c.speech_end(Source::Mic, ms(1_000), ms(3_000), false);
+        let j = c.next_job().unwrap();
+        // Decoded 0.2 s after the sentence ended: the system stream is not far enough yet.
+        assert!(c.complete(j, tr("kem chho badha majama")).is_empty());
+        // 0.5 s past the sentence, not 4 s: shown.
+        feed(&mut c, Source::System, ms(3_200), 0.3, 0.0);
+        let out = c.release_held(false);
+        assert!(matches!(out.as_slice(), [Output::Final { .. }]), "{out:?}");
+    }
+
+    #[test]
+    fn a_mic_final_waits_for_system_speech_that_began_before_it_ended() {
+        let mut c = StreamCore::new(StreamConfig::default());
+        // The far end is in the middle of a long sentence while the mic segment ends.
+        c.speech_start(Source::System, ms(500));
+        feed(&mut c, Source::System, 0, 6.0, 0.1);
+        feed(&mut c, Source::Mic, 0, 6.0, 0.1);
+        c.speech_end(Source::Mic, ms(1_000), ms(3_000), true);
+        let j = c.next_job().unwrap();
+        assert!(c.complete(j, tr("thanks for joining the call")).is_empty());
+        assert!(
+            c.release_held(false).is_empty(),
+            "the system sentence may be what the mic heard"
+        );
+        c.speech_end(Source::System, ms(500), ms(6_000), false);
+        feed(&mut c, Source::System, ms(6_000), 0.1, 0.0);
+        let j = c.next_job().unwrap();
+        let out = c.complete(j, tr("Thanks for joining the call. Let us start."));
+        assert!(
+            out.iter().any(|o| matches!(o, Output::Dropped { .. })),
+            "{out:?}"
+        );
+    }
+
+    #[test]
+    fn without_system_audio_mic_finals_do_not_wait_for_it() {
+        let mut c = StreamCore::new(StreamConfig::default());
+        feed(&mut c, Source::Mic, 0, 3.2, 0.1);
+        c.speech_end(Source::Mic, ms(1_000), ms(3_000), false);
+        let j = c.next_job().unwrap();
+        assert!(c.complete(j, tr("hello")).is_empty());
+        feed(&mut c, Source::Mic, ms(3_200), 0.4, 0.0);
+        let out = c.release_held(false);
+        assert!(matches!(out.as_slice(), [Output::Final { .. }]), "{out:?}");
+    }
+
+    #[test]
+    fn partials_start_early_and_slow_down_for_a_slow_engine() {
+        let mut c = StreamCore::new(StreamConfig::default());
+        c.speech_start(Source::Mic, 0);
+        feed(&mut c, Source::Mic, 0, 0.4, 0.1);
+        assert!(
+            c.next_job().is_none(),
+            "too little audio for a first partial"
+        );
+        let mut t = feed(&mut c, Source::Mic, ms(400), 0.2, 0.1);
+        assert_eq!(c.next_job().unwrap().kind, JobKind::Partial);
+        // One slow run (the model's first use) changes nothing.
+        c.partial_cost(Source::Mic, 3_000);
+        t = feed(&mut c, Source::Mic, t, 0.5, 0.1);
+        assert!(c.next_job().is_some(), "still twice a second");
+        c.partial_cost(Source::Mic, 100);
+        t = feed(&mut c, Source::Mic, t, 0.5, 0.1);
+        assert!(c.next_job().is_some());
+        // Two partials that needed 1.5 s: the next waits for 3 s of new audio.
+        c.partial_cost(Source::Mic, 1_500);
+        c.partial_cost(Source::Mic, 1_600);
+        t = feed(&mut c, Source::Mic, t, 2.5, 0.1);
+        assert!(c.next_job().is_none());
+        t = feed(&mut c, Source::Mic, t, 0.6, 0.1);
+        assert!(c.next_job().is_some());
+        // However slow, the wait is capped.
+        c.partial_cost(Source::Mic, 60_000);
+        c.partial_cost(Source::Mic, 60_000);
+        t = feed(
+            &mut c,
+            Source::Mic,
+            t,
+            MAX_PARTIAL_INTERVAL_MS as f64 / 1000.0 + 0.1,
+            0.1,
+        );
+        assert!(c.next_job().is_some());
+        // Finals ease the wait again, a quarter each.
+        c.speech_end(Source::Mic, 0, t, false);
+        let j = c.next_job().unwrap();
+        c.complete(j, tr("a sentence"));
+        c.speech_start(Source::Mic, t);
+        t = feed(&mut c, Source::Mic, t, 3.7, 0.1);
+        assert!(c.next_job().is_none(), "5 s eased to 3.75 s");
+        feed(&mut c, Source::Mic, t, 0.1, 0.1);
+        assert!(c.next_job().is_some());
     }
 
     #[test]
