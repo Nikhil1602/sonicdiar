@@ -1,0 +1,345 @@
+# Hindi words for sd_asr::latin.
+# A line with one word: a Hindi word (or a name) that sounds like an English word; it is never changed.
+# A line with two: this spelling is always written as the English word (short words, and words the sound alone gets wrong).
+परिवार
+ग्राम
+होकर
+बनाना
+बल्कि
+बनकर
+मंडी
+मार्च
+संग
+स्वामी
+जंगल
+निकल
+निकाल
+केरल
+बंगाल
+कपिल
+मंगल
+कांड
+कराकर
+सफर
+सफ़र
+परिजन
+मांगा
+मानसून
+मॉनसून
+लाकर
+मानकर
+पालन
+हेक्टेयर
+सर्व
+फांसी
+रजिस्टर
+जेम्स
+पंच
+बजरंग
+लिंग
+स्पेन
+पाकर
+समर
+पारस
+स्मिथ
+रोमन
+परवेज
+लायक
+वर्दी
+कालीन
+सीकर
+ट्रंप
+ट्रम्प
+सेवन
+सेंट
+इंटर
+पीपल
+बाजार
+बाज़ार
+रंग
+सांस
+समान
+विमान
+करीब
+कर्ज
+समुद्र
+समीर
+शंकर
+बेकार
+हैदर
+मारकर
+पीटर
+मार्टिन
+स्टीफन
+रॉबिन
+ब्रायन
+न्यूटन
+फोर्ड
+स्टोक्स
+ग्लेन
+बर्मन
+ट्विंकल
+डिंपल
+बलबीर
+करीम
+सलाम
+जनक
+कब्ज
+गंज
+सकल
+मसलन
+बेसन
+फौरन
+सांड
+लौंग
+टांग
+समन
+कामकाजी
+पैंट
+लीवर
+वेयर
+नोबेल
+ग्रीस
+ऑक्सफोर्ड
+मार्शल
+मांस
+बांस
+कांकेर
+सांग
+करेगी
+मंच
+शैली
+मलार
+डंडी
+नरवाना
+स्वांग
+कलेवर
+हर्ज
+सेंग
+वेल्स
+चाइना
+चायना
+टर्की
+जर्मनी
+ब्लाक
+मूंज
+सेवेरस
+स्टीफेंस
+कोनिंग
+कॉप्र्स
+लेटर	letter
+जींस	jeans
+एक्सिस	axis
+मैडम	madam
+रियलिटी	reality
+सिलिकॉन	silicon
+रोस्टर	roster
+स्क्वायर	square
+बांड	bond
+कैरियर	career
+कॅरियर	career
+करियर	career
+बॉलिंग	bowling
+कॉलर	collar
+पेस्ट	paste
+एक्सेस	access
+लेजर	laser
+फैंस	fans
+फैन्स	fans
+टाइम	time
+टाईम	time
+फोन	phone
+फ़ोन	phone
+ऑफिस	office
+ऑफ़िस	office
+आफिस	office
+टीम	team
+ओके	okay
+हेलो	hello
+हैलो	hello
+यस	yes
+प्लीज	please
+प्लीज़	please
+सॉरी	sorry
+गुड	good
+बैड	bad
+न्यू	new
+फाइल	file
+फाईल	file
+डेट	date
+डेटा	data
+डाटा	data
+कॉल	call
+ईमेल	email
+रूम	room
+बुक	book
+कार	car
+बाइक	bike
+बाईक	bike
+रोड	road
+जॉब	job
+बॉस	boss
+टाइप	type
+लाइफ	life
+लाईफ	life
+वाइफ	wife
+लव	love
+गेम	game
+शो	show
+फैन	fan
+टॉप	top
+शॉप	shop
+वीक	week
+डे	day
+पेज	page
+कोड	code
+बग	bug
+ऐप	app
+एप	app
+वेब	web
+साइट	site
+साईट	site
+पेन	pen
+कॉफी	coffee
+कॉफ़ी	coffee
+टीवी	TV
+यूज	use
+यूज़	use
+चेक	check
+ओपन	open
+फील	feel
+लुक	look
+टॉक	talk
+नीड	need
+लाइक	like
+लाईक	like
+ट्राई	try
+बाय	bye
+सेल	sale
+रेट	rate
+लोन	loan
+कैश	cash
+बिल	bill
+फीस	fees
+फेल	fail
+बैच	batch
+राइट	right
+राईट	right
+अप	up
+डाउन	down
+ऑन	on
+ऑल	all
+बट	but
+इफ	if
+नॉट	not
+नाउ	now
+हाउ	how
+यू	you
+इट	it
+इज	is
+इज़	is
+कैन	can
+विल	will
+डू	do
+मी	me
+माय	my
+माई	my
+फॉर	for
+विद	with
+नो	no
+एंड	and
+ऑर	or
+सर	sir
+मैम	ma'am
+मिस	miss
+थ्री	three
+फोर	four
+फाइव	five
+नाइन	nine
+टेन	ten
+आवर	hour
+ईयर	year
+इयर	year
+टुडे	today
+नाइट	night
+नेट	net
+चैट	chat
+लाइव	live
+सेम	same
+नाइस	nice
+कूल	cool
+फाइन	fine
+वेल	well
+एनीवे	anyway
+मेबी	maybe
+श्योर	sure
+ऑलसो	also
+ईवन	even
+ओनली	only
+वेरी	very
+गिव	give
+टेक	take
+मेक	make
+प्ले	play
+रन	run
+वॉक	walk
+सिट	sit
+ईट	eat
+एडिट	edit
+कॉपी	copy
+आस्क	ask
+टेल	tell
+मनी	money
+सिटी	city
+फूड	food
+बेबी	baby
+बॉय	boy
+मैन	man
+किड	kid
+मॉम	mom
+डैड	dad
+लेडी	lady
+आइडिया	idea
+इश्यू	issue
+केस	case
+प्वाइंट	point
+मूड	mood
+मोड	mode
+रूल	rule
+रोल	role
+टूल	tool
+हाफ	half
+फुल	full
+हाई	high
+बिग	big
+फ्री	free
+फ़्री	free
+बिजी	busy
+बिज़ी	busy
+ईजी	easy
+ईज़ी	easy
+लकी	lucky
+हैप्पी	happy
+सैड	sad
+हॉट	hot
+स्लो	slow
+रेडी	ready
+सेफ	safe
+रिच	rich
+पुअर	poor
+ओल्ड	old
+ब्लू	blue
+वाइट	white
+व्हाइट	white
+कॉर्ड	cord
+व्हाट	what
+वॉट	what
+व्हॉट	what
+योर	your
+रोबोट्स	robots
+स्टेयरिंग	steering
+चेयरमैन	chairman
+वॉट्स	what's
+इट्स	it's
+दैट्स	that's
+लेट्स	let's

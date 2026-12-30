@@ -94,6 +94,13 @@ pub struct Transcription {
     pub partials: bool,
     /// Write spoken numbers as digits where a verified number table exists (Indian languages).
     pub numbers_as_digits: bool,
+    /// Write the English words of a Hindi, Gujarati or Marathi sentence in English letters:
+    /// "बेसिकली ये एक ऐसी चीज है" becomes "basically ये एक ऐसी चीज है". Off by default: every
+    /// word is then written in the script of the sentence's language, as IndicConformer
+    /// produces it. Words are recognised by sound against an English dictionary, with a
+    /// reviewed list of native words per language; a word that could be either stays as it
+    /// is (docs/english-words.md). Needs IndicConformer.
+    pub english_as_english: bool,
     /// Run Whisper on the GPU (builds with GPU support only).
     pub gpu: bool,
     pub gpu_device: i32,
@@ -112,6 +119,7 @@ impl Default for Transcription {
             indic_lm: None,
             partials: true,
             numbers_as_digits: true,
+            english_as_english: false,
             gpu: false,
             gpu_device: 0,
             threads: None,

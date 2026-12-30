@@ -457,6 +457,7 @@ pre.cfg { margin: 8px 0; max-height: 280px; overflow: auto; font-size: 12px; bac
         </div>
         <label class="check"><input type="checkbox" id="gpu" checked><span>Run Whisper on the graphics card<small id="gpu-note"></small></span></label>
         <label class="check"><input type="checkbox" id="indic"><span>Use IndicConformer for Indian languages<small id="indic-note"></small></span></label>
+        <label class="check"><input type="checkbox" id="english" checked><span>Write English words in English letters<small id="english-note"></small></span></label>
         <label class="check"><input type="checkbox" id="partials" checked><span>Show words while someone is speaking<small>Live partial text, replaced by the final text.</small></span></label>
       </section>
 
@@ -710,7 +711,7 @@ const findBanner = (key) => [...$("banners").children].find((b) => b.dataset.key
 function clearBanner(key) { const b = findBanner(key); if (b) b.remove(); }
 
 // ---------------------------------------------------------------- settings
-const SETTINGS = ["lang", "mixed", "model", "indic", "gpu", "gpu-device", "mic", "system", "diar", "overlap", "partials", "aec", "threads", "agc"];
+const SETTINGS = ["lang", "mixed", "model", "indic", "english", "gpu", "gpu-device", "mic", "system", "diar", "overlap", "partials", "aec", "threads", "agc"];
 
 function have(id) { return !!info && info.models.some((m) => m.id === id && m.present); }
 function haveGroup(g) { return !!info && info.models.some((m) => m.group === g && m.present); }
@@ -764,6 +765,7 @@ function fillSettings() {
   $("gpu").checked = !!info.gpu_build && !!keep("gpu");
   $("gpu-device").value = ["0", "1", "2", "3"].includes(keep("gpu-device")) ? keep("gpu-device") : "0";
   $("mixed").value = keep("mixed") === "native" ? "native" : "auto";
+  $("english").checked = !!keep("english");
   fillLanguages(keep("lang") || "auto");
   settingsChanged();
 }
@@ -835,7 +837,7 @@ function renderMixed() {
   field.hidden = !info || !transcribing() || $("lang").value !== "auto" || !haveGroup("indic");
   if (field.hidden) return;
   $("mixed-hint").textContent = !$("indic").checked ? "Needs IndicConformer."
-    : keepAsSpoken() ? "A sentence that could be either is written in the Indian language, word for word, English words in its script. A sentence that is clearly English is still written in English."
+    : keepAsSpoken() ? "A sentence that could be either is written in the Indian language, word for word. A sentence that is clearly English is still written in English."
     : "Each sentence is written in the language it is in. If Hindi or Gujarati sentences with English words still come out in English, choose “Keep the words as spoken”.";
 }
 
@@ -849,6 +851,15 @@ function renderGpuNote() {
     : $("model").value === "" ? "Only Whisper can use it, and Whisper is off."
     : onGpu() ? `On, card ${$("gpu-device").value}. If Task Manager shows the other card working, change “Graphics card” under Advanced. IndicConformer stays on the processor, where it is fast.`
     : "Off: Whisper runs on the processor.";
+}
+
+/// Whether the English words of a Hindi, Gujarati or Marathi sentence are written in English letters.
+function englishWords() { return $("indic").checked && $("english").checked; }
+
+function renderEnglishNote() {
+  $("english-note").textContent = !$("indic").checked ? "Needs IndicConformer."
+    : $("english").checked ? "In Hindi, Gujarati and Marathi sentences: “basically ये एक ऐसी चीज है”. A word that could be either stays as it is."
+    : "Off: every word is written in the letters of the sentence’s language (“बेसिकली”).";
 }
 
 function renderIndicNote() {
@@ -878,6 +889,7 @@ function buildConfig() {
       mixed_speech: keepAsSpoken() ? "native" : "auto",
       whisper_model: model || null,
       indic,
+      english_as_english: englishWords(),
       partials: $("partials").checked,
       gpu: onGpu(),
       gpu_device: onGpu() ? parseInt($("gpu-device").value, 10) || 0 : 0,
@@ -939,6 +951,7 @@ function applyPhase() {
   renderLangs();
   renderMixed();
   renderIndicNote();
+  renderEnglishNote();
   renderGpuNote();
   $("settings-hint").textContent = phase === "idle"
     ? "Devices can also be switched while recording."
@@ -951,7 +964,7 @@ function baseDisabled(id) {
   if (id === "diar") return !have("wespeaker-resnet34-lm") || !transcribing();
   if (id === "overlap") return !have("pyannote-segmentation-3.0") || !transcribing() || !$("diar").checked;
   if (id === "lang" || id === "partials" || id === "threads") return !transcribing();
-  if (id === "mixed") return !transcribing() || !$("indic").checked;
+  if (id === "mixed" || id === "english") return !transcribing() || !$("indic").checked;
   if (id === "gpu") return !info.gpu_build || $("model").value === "";
   if (id === "gpu-device") return !onGpu();
   return false;

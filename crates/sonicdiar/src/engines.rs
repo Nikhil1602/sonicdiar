@@ -26,6 +26,9 @@ pub struct IndicOptions {
     pub lm_unk: f32,
     /// Write spoken numbers as digits where a verified number table exists.
     pub numbers_as_digits: bool,
+    /// Write the English words of a Hindi, Gujarati or Marathi sentence in English letters
+    /// (`sd_asr::latin`).
+    pub english_as_english: bool,
     /// Auto with both engines: added to the evidence that a sentence is in an Indian language
     /// (`sd_asr::router::GroupRule`). 0 is the measured balance; a positive lean writes a
     /// sentence that could be either in the Indian language.
@@ -42,6 +45,7 @@ impl Default for IndicOptions {
             lm_beta: 0.5,
             lm_unk: -5.0,
             numbers_as_digits: true,
+            english_as_english: false,
             auto_lean: 0.0,
         }
     }
@@ -138,6 +142,7 @@ impl Engines {
             if !indic_options.numbers_as_digits {
                 cfg.itn = None;
             }
+            cfg.english_words = indic_options.english_as_english;
             cfg.lm = indic_options.lm.as_ref().map(|dir| IndicLm {
                 dir: dir.clone(),
                 beam: BeamConfig {

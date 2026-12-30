@@ -33,6 +33,11 @@ export interface Transcription {
   indic_lm?: string | null;
   partials?: boolean;
   numbers_as_digits?: boolean;
+  /**
+   * Write the English words of a Hindi, Gujarati or Marathi sentence in English letters
+   * ("बेसिकली" becomes "basically"). Default false: every word in the sentence's own script.
+   */
+  english_as_english?: boolean;
   gpu?: boolean;
   gpu_device?: number;
   threads?: number | null;

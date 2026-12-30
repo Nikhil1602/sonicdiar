@@ -114,6 +114,11 @@ pub struct IndicOpts {
     /// verified number table exists).
     #[arg(long)]
     pub no_itn: bool,
+    /// Write the English words of a Hindi, Gujarati or Marathi sentence in English letters
+    /// ("बेसिकली" becomes "basically"). Off by default, so that error rates are measured on
+    /// the model's own output.
+    #[arg(long)]
+    pub english_words: bool,
     /// Auto with both engines: lean towards the Indian languages (positive) or away from
     /// them when a sentence could be either.
     #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
@@ -337,6 +342,7 @@ impl IndicOpts {
             lm_beta: self.lm_beta,
             lm_unk: self.lm_unk,
             numbers_as_digits: !self.no_itn,
+            english_as_english: self.english_words,
             auto_lean: self.auto_lean,
         }
     }

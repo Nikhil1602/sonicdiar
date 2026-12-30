@@ -197,6 +197,18 @@ pub(crate) fn asr_plan(t: &Transcription, indic_installed: bool) -> Result<AsrPl
     } else {
         0.0 // only Indian languages can be chosen: nothing to lean between
     };
+    // English words in English letters: done on IndicConformer's text, for the languages with a
+    // reviewed word list.
+    if t.english_as_english
+        && !(indic
+            && (named.is_empty() || named.iter().any(|l| sd_asr::latin::SUPPORTED.contains(l))))
+    {
+        warnings.push(
+            "english_as_english has no effect: it needs IndicConformer and Hindi, Gujarati or \
+             Marathi among the session's languages"
+                .into(),
+        );
+    }
     let on_whisper: Vec<String> = named
         .iter()
         .filter(|l| !by_indic(l) && l.indic_code().is_some())
@@ -262,6 +274,7 @@ fn asr_setup(cfg: &Config) -> Result<Option<(AsrSetup, Vec<String>)>> {
     let options = IndicOptions {
         lm: indic_lm_dir(cfg, t),
         numbers_as_digits: t.numbers_as_digits,
+        english_as_english: t.english_as_english,
         auto_lean: plan.lean,
         ..Default::default()
     };
@@ -579,6 +592,50 @@ mod tests {
         let plan = asr_plan(&t(r#"{"language": "en", "mixed_speech": "native"}"#), true).unwrap();
         assert!(plan.whisper && !plan.indic && plan.warnings.is_empty());
         assert_eq!(plan.lean, 0.0);
+    }
+
+    #[test]
+    fn english_as_english_is_reported_where_it_cannot_do_anything() {
+        let said = |plan: &AsrPlan| {
+            plan.warnings
+                .iter()
+                .any(|w| w.contains("english_as_english"))
+        };
+        // any language, or one with a word list: nothing to report
+        for json in [
+            r#"{"english_as_english": true}"#,
+            r#"{"languages": ["hi", "en"], "english_as_english": true}"#,
+            r#"{"language": "gu", "english_as_english": true}"#,
+            r#"{"languages": ["mr", "ta"], "english_as_english": true}"#,
+        ] {
+            assert!(!said(&asr_plan(&t(json), true).unwrap()), "{json}");
+        }
+        // no IndicConformer, or no language with a word list
+        assert!(said(
+            &asr_plan(
+                &t(r#"{"languages": ["hi", "en"], "english_as_english": true}"#),
+                false
+            )
+            .unwrap()
+        ));
+        assert!(said(
+            &asr_plan(
+                &t(r#"{"languages": ["ta", "en"], "english_as_english": true}"#),
+                true
+            )
+            .unwrap()
+        ));
+        assert!(said(
+            &asr_plan(
+                &t(r#"{"language": "en", "english_as_english": true}"#),
+                true
+            )
+            .unwrap()
+        ));
+        // off (the default): never mentioned
+        assert!(!said(
+            &asr_plan(&t(r#"{"languages": ["ta", "en"]}"#), true).unwrap()
+        ));
     }
 
     #[test]

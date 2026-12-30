@@ -67,6 +67,7 @@ Every number here was measured, and each report describes the method and what is
 | Live latency | Partial text after 0.5 s (median) and 2.1 s (95th percentile); final text 1.8 s and 3.1 s after speech ends | [M3](docs/m3-report.md) |
 | Text on screen, as live | Final text 0.56 s (median) after a sentence ends and first live text 0.72 s after it begins, for a recorded session of 13 short sentences replayed at speed with IndicConformer on 4 CPU threads | [How soon the text appears](docs/live-latency.md) |
 | Language detection | Right on 99.7% of whole clips (about 13 s). For single sentences of 2 s: 92% in the Indian languages and 100% in the others | [Language identification](docs/language-identification.md) |
+| English words in English letters | In 100 written sentences each of Hindi, Gujarati and Marathi, 267 of 6,764 words were changed: no native word among them, and 3 given the wrong English word. Of the words nobody reviewed, about 1 changed word in 20 is wrong | [English words](docs/english-words.md) |
 | Speaker labels, offline | 15–16% diarization error on AMI meetings, against 40.5% for a plain baseline | [M4](docs/m4-report.md) |
 | Speaker labels, live | Wrong speaker on 6.9% of transcribed speech as first shown, and 5.6% after re-clustering | [M4](docs/m4-report.md) |
 
@@ -248,7 +249,7 @@ docs/               architecture proposal, roadmap, milestone reports
 - **Auto is the default.** The two engines decide together whether a sentence is in an Indian language. IndicConformer then picks which one, and Whisper picks among the others. A per-meeting language memory steadies the choice, and naming the meeting's languages (`languages`) narrows it.
 - **Mixed speech can lean towards the Indian language.** With `mixed_speech: "native"`, a sentence that could be either is written in the Indian language; clearly English sentences stay English.
 - **Urdu speech in Auto is written in Hindi script.** Choose Urdu to get Urdu script.
-- **English words inside Indian speech are written in that language's script.**
+- **English words inside Hindi, Gujarati and Marathi speech can be written in English.** With `english_as_english: true`, "बेसिकली ये एक ऐसी चीज है" becomes "basically ये एक ऐसी चीज है"; a word that could be either stays as it is. Without the setting, and in the other Indian languages, English words are written in the language's script.
 - **Spoken numbers become digits** in 10 Indian languages (all but Kannada).
 
 ## Build from source
@@ -364,6 +365,7 @@ Without `--gpu`, Whisper runs on the CPU.
 - `--diarize` adds speaker labels (per source) and revisions to the transcripts. A final is split where the speaker changes, and overlapped speech is marked (`--no-overlap` turns that off).
 - `--language <code>` fixes the language instead of Auto.
 - `--no-itn` keeps spoken numbers as words.
+- `--english-words` writes the English words of a Hindi, Gujarati or Marathi sentence in English letters.
 - `--indic-decoding rnnt` uses RNN-T instead of CTC.
 
 ### Evaluation
@@ -457,11 +459,12 @@ The plan from M2.5 on, including the cross-platform backend contract and the tes
 | [Whisper on a CPU](docs/asr-speed.md) | Shortened encoder windows and what they changed |
 | [Language identification](docs/language-identification.md) | Why short sentences were written in the wrong language, what changed, the measurements |
 | [How soon the text appears](docs/live-latency.md) | The delays between speech and text, what changed, how to measure them |
+| [English words in English letters](docs/english-words.md) | Writing "बेसिकली" as "basically": the setting, how a word is recognised, the measurements |
 | Milestone reports | [M0](docs/m0-report.md) · [M1](docs/m1-report.md) · [M2](docs/m2-report.md) · [M2.5](docs/m2.5-report.md) · [M3](docs/m3-report.md) · [M4](docs/m4-report.md) · [M6](docs/m6-report.md) · [M7](docs/m7-report.md) · [M8](docs/m8-report.md) |
 
 ## Licence
 
-SonicDiar is licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option. Its third-party dependencies are all permissively licensed; CI checks this with `cargo-deny` (`deny.toml`), and every release includes `THIRD-PARTY-LICENSES.md`. Models are downloaded separately under their own licences (see `models/manifest.json`; WeSpeaker requires attribution).
+SonicDiar is licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option. Its third-party dependencies are all permissively licensed; CI checks this with `cargo-deny` (`deny.toml`), and every release includes `THIRD-PARTY-LICENSES.md`. Models are downloaded separately under their own licences (see `models/manifest.json`; WeSpeaker requires attribution). The data tables built into the library carry their sources' licence texts beside them (`crates/sd-asr/data/`).
 
 ### Acknowledgements
 
@@ -473,4 +476,5 @@ SonicDiar builds on these projects and data sets:
 - WeSpeaker ResNet34-LM speaker embeddings, trained on VoxCeleb (**CC BY 4.0, attribution required**)
 - pyannote segmentation-3.0 (MIT, © CNRS)
 - WebRTC's echo canceller AEC3, through the pure-Rust `sonora` port
+- The CMU Pronouncing Dictionary (BSD-style), the SCOWL word lists and wikipedia-word-frequency (MIT), from which the English word table is built
 - Evaluation data: FLEURS (CC BY 4.0), the AMI Meeting Corpus (CC BY 4.0) and IndicCorp v2 (CC0)

@@ -106,12 +106,13 @@ processing on and no transcription. Unknown fields are an error, so typos are ca
 |---|---|---|
 | `language` | `"auto"` | `"auto"` or `en`, `zh`, `es`, `fr`, `bn`, `gu`, `hi`, `kn`, `ml`, `mr`, `pa`, `ta`, `te`, `or`, `ur`. |
 | `languages` | `[]` | The languages Auto chooses from, for example `["hi", "en"]`; empty means all of them. Naming the meeting's languages makes Auto more reliable on short and mixed speech. |
-| `mixed_speech` | `"auto"` | Speech that mixes an Indian language with English. `"auto"`: each sentence is written in the language the two engines find it to be in; a sentence with many English words can still be taken for English, and Whisper then writes all of it in English. `"native"`: a sentence that could be either is written in the Indian language, word for word (English words in its script); sentences that are clearly English are still written in English. Needs IndicConformer and at least one Indian language among the session's languages. See [language-identification.md](language-identification.md). |
+| `mixed_speech` | `"auto"` | Speech that mixes an Indian language with English. `"auto"`: each sentence is written in the language the two engines find it to be in; a sentence with many English words can still be taken for English, and Whisper then writes all of it in English. `"native"`: a sentence that could be either is written in the Indian language, word for word (English words in its script, or in English letters with `english_as_english`); sentences that are clearly English are still written in English. Needs IndicConformer and at least one Indian language among the session's languages. See [language-identification.md](language-identification.md). |
 | `whisper_model` | `"ggml-large-v3-turbo-q5_0.bin"` | Whisper model file (group `asr`); `null` for IndicConformer only. Loaded only if a language of the session needs it. |
 | `indic` | `null` | IndicConformer for the 11 Indian languages (group `indic`, 2.5 GB, gated). `null`: on when it is installed. `false` sends Indian languages to Whisper, which makes several times more errors on them. |
 | `indic_lm` | `null` | Directory of word language models for IndicConformer (`<code>.bin`). `null`: `<models_dir>/lm` when it exists. `"none"`: no language model. |
 | `partials` | `true` | `partial` events while someone speaks. |
 | `numbers_as_digits` | `true` | Spoken numbers as digits (Indian languages). |
+| `english_as_english` | `false` | The English words of a Hindi, Gujarati or Marathi sentence in English letters: "बेसिकली ये एक ऐसी चीज है" becomes "basically ये एक ऐसी चीज है". Words are recognised by sound against an English dictionary, with a reviewed list of native words per language; a word that could be either stays as it is. Word counts and timings do not change. Off by default, because it changes the engine's text (the published error rates were measured without it). Needs IndicConformer. See [english-words.md](english-words.md). |
 | `gpu`, `gpu_device` | `false`, `0` | Whisper on the GPU (GPU builds only). |
 | `threads` | engine default | CPU threads per engine. |
 
@@ -226,6 +227,7 @@ cargo run --release -p sonicdiar-ui -- --models models
   - language (Auto-detect by default, or one of the 15 languages);
   - the languages in this meeting, which narrow Auto;
   - mixed speech: left to Auto, or leaning towards the Indian language ("Keep the words as spoken");
+  - English words in English letters, in Hindi, Gujarati and Marathi sentences (on by default on the page; `english_as_english`);
   - Whisper on the graphics card, in a build with GPU support (`--features vulkan`; on by default there), and which card;
   - speech model (any downloaded Whisper model, or off);
   - IndicConformer (on by default when it is installed; the page shows whether its language models were found);

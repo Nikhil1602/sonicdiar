@@ -83,6 +83,11 @@ pub struct IndicConfig {
     pub lm: Option<IndicLm>,
     /// Write spoken numbers as digits where a verified number table exists ([`crate::itn`]).
     pub itn: Option<crate::itn::ItnConfig>,
+    /// Write the English words of a Hindi, Gujarati or Marathi sentence in English letters
+    /// ("बेसिकली" → "basically", see [`crate::latin`]). Off by default: the model's own output,
+    /// which the published error rates were measured on, writes every word in the language's
+    /// script.
+    pub english_words: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -103,6 +108,7 @@ impl IndicConfig {
             decoding: Decoding::default(),
             lm: None,
             itn: Some(crate::itn::ItnConfig::default()),
+            english_words: false,
         }
     }
 }
@@ -162,6 +168,7 @@ pub struct IndicConformer {
     decoding: Decoding,
     lm: Option<IndicLm>,
     itn: Option<crate::itn::ItnConfig>,
+    english_words: bool,
     /// Language models loaded on first use (None: no model file for that language).
     lms: Mutex<HashMap<Language, Option<Arc<crate::lm::NgramLm>>>>,
     langs: HashMap<Language, LangVocab>,
@@ -301,11 +308,15 @@ impl IndicConformer {
             ctc: session(&dir.join("ctc_decoder.onnx"), 1)?,
             rnnt,
         };
+        if cfg.english_words {
+            crate::latin::warm(); // so the first sentence does not wait for the word table
+        }
         let model = Self {
             sessions: Mutex::new(sessions),
             decoding: cfg.decoding,
             lm: cfg.lm,
             itn: cfg.itn,
+            english_words: cfg.english_words,
             lms: Mutex::new(HashMap::new()),
             langs,
             blank,
@@ -494,7 +505,13 @@ impl IndicConformer {
             (Decoding::Ctc, None) => Self::ctc_path(&logits, vocab),
             (Decoding::Rnnt, _) => self.rnnt_path(&logits, language)?,
         };
-        Ok(Self::to_transcript(&path, vocab, language, self.itn))
+        Ok(Self::to_transcript(
+            &path,
+            vocab,
+            language,
+            self.itn,
+            self.english_words,
+        ))
     }
 
     fn language_model(
@@ -607,7 +624,7 @@ impl IndicConformer {
                 path
             }
         };
-        Self::to_transcript(&path, vocab, f.language, None)
+        Self::to_transcript(&path, vocab, f.language, None, false)
     }
 
     /// Greedy CTC path: (token, first frame, frame after last).
@@ -745,13 +762,16 @@ impl IndicConformer {
     }
 
     /// Words from the token path (a `▁` piece starts a word), spoken numbers written as
-    /// digits when `itn` is set and the language has an enabled table, and segments split at
-    /// pauses of [`SEGMENT_GAP_FRAMES`] between words.
+    /// digits when `itn` is set and the language has an enabled table, English words written
+    /// in English letters when `english_words` is set and the language has a word list
+    /// ([`crate::latin`]), and segments split at pauses of [`SEGMENT_GAP_FRAMES`] between
+    /// words.
     fn to_transcript(
         path: &[(usize, usize, usize)],
         vocab: &LangVocab,
         language: Language,
         itn: Option<crate::itn::ItnConfig>,
+        english_words: bool,
     ) -> Transcript {
         // (text, first frame, frame after last)
         let mut raw: Vec<(String, usize, usize)> = Vec::new();
@@ -782,6 +802,14 @@ impl IndicConformer {
                 }
                 _ => raw,
             };
+        let words: Vec<(String, usize, usize)> = if english_words {
+            words
+                .into_iter()
+                .map(|(t, a, b)| (crate::latin::rewrite(&t, language), a, b))
+                .collect()
+        } else {
+            words
+        };
         let mut segments: Vec<Segment> = Vec::new();
         let mut current: Option<(usize, usize, Vec<&str>)> = None;
         for (text, a, b) in &words {
@@ -898,6 +926,41 @@ mod tests {
         sd_vad::set_runtime_library(models.join(sd_vad::RUNTIME_LIBRARY));
         let d = models.join("indicconformer/assets");
         d.join("encoder.onnx").is_file().then_some(d)
+    }
+
+    /// A token path over a made-up vocabulary: no model needed.
+    #[test]
+    fn english_words_are_rewritten_in_place_when_asked() {
+        let pieces = ["▁बेसिक", "ली", "▁ये", "▁एक", "▁मीटिंग", "▁है", "<blank>"];
+        let vocab = LangVocab {
+            positions: (0..pieces.len()).collect(),
+            tokens: pieces.iter().map(|p| p.to_string()).collect(),
+        };
+        // (token, first frame, frame after last); a long pause before the last two words
+        let path = [
+            (0, 0, 3),
+            (1, 3, 5),
+            (2, 6, 8),
+            (3, 9, 11),
+            (4, 60, 66),
+            (5, 67, 69),
+        ];
+        let plain = IndicConformer::to_transcript(&path, &vocab, Language::Hindi, None, false);
+        let english = IndicConformer::to_transcript(&path, &vocab, Language::Hindi, None, true);
+        assert_eq!(plain.text, "बेसिकली ये एक मीटिंग है");
+        assert_eq!(english.text, "basically ये एक meeting है");
+        // the same words at the same times, in the same segments
+        let times = |t: &Transcript| -> Vec<(i64, i64)> {
+            t.words.iter().map(|w| (w.start_ms, w.end_ms)).collect()
+        };
+        assert_eq!(times(&plain), times(&english));
+        assert_eq!(english.words[0].text, "basically");
+        assert_eq!(english.words[3].text, "meeting");
+        assert_eq!(plain.segments.len(), english.segments.len());
+        assert_eq!(english.segments.last().unwrap().text, "meeting है");
+        // a language without a word list is left as the model wrote it
+        let tamil = IndicConformer::to_transcript(&path, &vocab, Language::Tamil, None, true);
+        assert_eq!(tamil.text, plain.text);
     }
 
     #[test]
