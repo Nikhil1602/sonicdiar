@@ -110,24 +110,88 @@ impl Recognizer for crate::indic::IndicConformer {
 
 #[cfg(feature = "indic")]
 impl LanguageDetector for crate::indic::IndicConformer {
+    /// The model's probabilities, with those of one spoken language written two ways (Hindi
+    /// and Urdu) added on the language Auto writes ([`crate::auto::SAME_SPEECH`]): the model
+    /// splits such speech evenly between the two, and half a share must not lose to a
+    /// neighbour such as Punjabi.
     fn detect(&self, pcm: &[f32], allowed: &[Language]) -> Result<Vec<(Language, f32)>> {
-        crate::indic::IndicConformer::detect(self, pcm, allowed)
+        let mut probs = crate::indic::IndicConformer::detect(self, pcm, allowed)?;
+        crate::auto::fold_same_speech(&mut probs);
+        Ok(probs)
     }
 }
 
-/// Two-stage language identification: `first` decides among all allowed languages; the
-/// probability it gives to the `refined` group is then redistributed within the group by
-/// `second`.
+/// Two-stage language identification for Auto over two kinds of language: a `refined` group
+/// that `second` tells apart (the Indian languages, by IndicConformer) and the rest, which
+/// `first` tells apart (English, Chinese, Spanish and French, by Whisper).
 ///
-/// Used for Auto mode: Whisper separates English/Chinese/Spanish/French from the Indic
-/// languages well but confuses the Indic languages with each other (and cannot identify
-/// Odia); IndicConformer, whose vocabulary is per language, tells the Indic languages apart.
+/// The decision that matters is the first one: is the sentence in a group language at all?
+/// Neither stage can answer alone. On whole FLEURS clips Whisper gives an Indian language
+/// some share, but on the 1 to 3 second sentences of a live conversation it hears Gujarati or
+/// Hindi as English, Chinese or Spanish more often than not (its Indian share is under 0.2
+/// for 57 % of 1.3 s windows and 26 % of 2 s windows), and IndicConformer will write any
+/// sound in an Indian script. Together they do answer ([`GroupRule`]): the sentence then
+/// goes to the group's languages by `second`, or to the others by `first`.
+///
+/// Each stage runs only if it has something to decide: with only group languages allowed,
+/// the second stage alone; with none, the first alone.
 pub struct CascadeDetector {
     first: Arc<dyn LanguageDetector>,
     second: Arc<dyn LanguageDetector>,
     refined: Vec<Language>,
-    /// The second stage runs only when the group holds at least this much probability.
-    pub min_group_prob: f32,
+    pub rule: GroupRule,
+}
+
+/// Evidence that a sentence is in one of the group's languages, as a logistic model of three
+/// numbers the two stages give:
+///
+/// * the share `first` gives the group, among every language it knows (it is about zero for
+///   speech outside the group: never above 0.003 in 90 English, Spanish, French and Chinese
+///   windows, so any real share counts for a lot);
+/// * how unsure `first` is of its best language outside the group (it is sure of real
+///   English: 0.96 or more in 19 windows of 20; Indian speech it mishears leaves it torn);
+/// * how sure `second` is of its best language (it hesitates between its languages on
+///   speech that is none of them).
+///
+/// Fitted on 314 FLEURS windows of 1.3 to 3 s and 24 windows of Indian-accented English;
+/// cross-validated by clip it kept 92 %, 99 % and 99 % of Indian-language windows (1.3, 2 and
+/// 3 s) and every other window, where the previous rule (group share of at least 0.2) kept
+/// 43 %, 74 % and 81 % (docs/language-identification.md).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GroupRule {
+    /// Weight of log10(group share by `first`).
+    pub group_share: f32,
+    /// Weight of log10(1 - `first`'s best probability outside the group).
+    pub first_unsure: f32,
+    /// Weight of `second`'s best probability.
+    pub second_sure: f32,
+    /// Added to the evidence. The fit gave 2.85; 0.75 more loses no English window in the
+    /// measurements and suits sessions that allow Indian languages at all.
+    pub bias: f32,
+}
+
+impl Default for GroupRule {
+    fn default() -> Self {
+        Self {
+            group_share: 0.75,
+            first_unsure: 1.37,
+            second_sure: 1.64,
+            bias: 3.6,
+        }
+    }
+}
+
+impl GroupRule {
+    const FLOOR: f32 = 1e-4;
+
+    /// Probability that the sentence is in a group language.
+    pub fn group_probability(&self, group_share: f32, best_outside: f32, second_best: f32) -> f32 {
+        let z = self.group_share * (group_share.max(0.0) + Self::FLOOR).log10()
+            + self.first_unsure * ((1.0 - best_outside).max(0.0) + Self::FLOOR).log10()
+            + self.second_sure * second_best
+            + self.bias;
+        1.0 / (1.0 + (-z).exp())
+    }
 }
 
 impl CascadeDetector {
@@ -140,67 +204,84 @@ impl CascadeDetector {
             first,
             second,
             refined,
-            min_group_prob: 0.2,
+            rule: GroupRule::default(),
         }
+    }
+
+    /// Moves the decision towards the group's languages (positive) or away from them.
+    pub fn lean(mut self, towards_group: f32) -> Self {
+        self.rule.bias += towards_group;
+        self
     }
 }
 
 impl LanguageDetector for CascadeDetector {
     fn detect(&self, pcm: &[f32], allowed: &[Language]) -> Result<Vec<(Language, f32)>> {
-        let first = self.first.detect(pcm, allowed)?;
-        let group: Vec<Language> = allowed
+        let in_refined = |l: &Language| self.refined.contains(l);
+        let group: Vec<Language> = allowed.iter().copied().filter(in_refined).collect();
+        if group.is_empty() {
+            return self.first.detect(pcm, allowed);
+        }
+        // The second stage scores every group language whatever the candidates are, so one
+        // call serves both the group decision and the choice within the group.
+        let second = self.second.detect(pcm, &self.refined)?;
+        let within: Vec<(Language, f32)> = {
+            let kept: Vec<(Language, f32)> = second
+                .iter()
+                .copied()
+                .filter(|(l, _)| group.contains(l))
+                .collect();
+            let sum: f32 = kept.iter().map(|p| p.1).sum();
+            if sum > 0.0 {
+                kept.into_iter().map(|(l, p)| (l, p / sum)).collect()
+            } else {
+                Vec::new()
+            }
+        };
+        if within.is_empty() {
+            return self.first.detect(pcm, allowed);
+        }
+        if group.len() == allowed.len() {
+            return Ok(within);
+        }
+        // The first stage is asked about every language, not only the allowed ones: the rule
+        // was fitted on its probabilities over all of them.
+        let first = self.first.detect(pcm, &Language::ALL)?;
+        let outside: Vec<(Language, f32)> = first
             .iter()
             .copied()
-            .filter(|l| self.refined.contains(l))
+            .filter(|(l, _)| !in_refined(l) && allowed.contains(l))
             .collect();
-        let in_group = |l: &Language| group.contains(l);
-        // Group languages the first stage cannot identify (Odia for Whisper) are reached
-        // through the group's share: Odia speech lands on the other Indic languages.
-        let mass: f32 = first.iter().filter(|(l, _)| in_group(l)).map(|p| p.1).sum();
-        if group.is_empty() || mass < self.min_group_prob {
-            return Ok(first);
+        let outside_sum: f32 = outside.iter().map(|p| p.1).sum();
+        if first.is_empty() || outside_sum <= 0.0 {
+            return Ok(within);
         }
-        let second = self.second.detect(pcm, &group)?;
-        if second.is_empty() {
-            return Ok(first);
-        }
-        let mut out: Vec<(Language, f32)> =
-            first.into_iter().filter(|(l, _)| !in_group(l)).collect();
-        out.extend(second.into_iter().map(|(l, p)| (l, p * mass)));
+        let group_share: f32 = first
+            .iter()
+            .filter(|(l, _)| in_refined(l))
+            .map(|p| p.1)
+            .sum();
+        let best_outside = first
+            .iter()
+            .filter(|(l, _)| !in_refined(l))
+            .map(|p| p.1)
+            .fold(0.0f32, f32::max);
+        let second_best = second.iter().map(|p| p.1).fold(0.0f32, f32::max);
+        let p_group = self
+            .rule
+            .group_probability(group_share, best_outside, second_best);
+        let mut out: Vec<(Language, f32)> = within
+            .into_iter()
+            .map(|(l, p)| (l, p * p_group))
+            .chain(
+                outside
+                    .into_iter()
+                    .map(|(l, p)| (l, p / outside_sum * (1.0 - p_group))),
+            )
+            .collect();
         out.sort_by(|a, b| b.1.total_cmp(&a.1));
-        group_first(&mut out, &in_group, mass);
         Ok(out)
     }
-}
-
-/// When a language outside the group is on top but the group's share as a whole is larger
-/// (Indic speech with English words: Whisper gives English, say, 0.33 and the Indic languages
-/// 0.6 split eleven ways), the group wins: its languages are rescaled so that the best one
-/// carries the whole share. Measured on the live session (docs/m3-report.md) and on FLEURS
-/// (tools/eval/lid_rules.py: 99.0% -> 99.2% per clip, no language worse in meetings).
-/// Nothing changes when a group language is already on top, so the session prior keeps
-/// correcting close pairs such as Punjabi/Hindi.
-fn group_first(out: &mut [(Language, f32)], in_group: &impl Fn(&Language) -> bool, mass: f32) {
-    let Some(&(top_lang, top_p)) = out.first() else {
-        return;
-    };
-    if in_group(&top_lang) || mass <= top_p {
-        return;
-    }
-    let best_group = out
-        .iter()
-        .filter(|(l, _)| in_group(l))
-        .map(|p| p.1)
-        .fold(0.0f32, f32::max);
-    if best_group <= 0.0 {
-        return;
-    }
-    for (l, p) in out.iter_mut() {
-        if in_group(l) {
-            *p *= mass / best_group;
-        }
-    }
-    out.sort_by(|a, b| b.1.total_cmp(&a.1));
 }
 
 #[cfg(test)]
@@ -253,53 +334,191 @@ mod tests {
     struct FixedLid(Vec<(Language, f32)>);
     impl LanguageDetector for FixedLid {
         fn detect(&self, _: &[f32], allowed: &[Language]) -> Result<Vec<(Language, f32)>> {
-            Ok(self
+            let mut v: Vec<(Language, f32)> = self
                 .0
                 .iter()
                 .copied()
                 .filter(|(l, _)| allowed.contains(l))
-                .collect())
+                .collect();
+            let sum: f32 = v.iter().map(|p| p.1).sum();
+            v.iter_mut().for_each(|p| p.1 /= sum.max(f32::MIN_POSITIVE));
+            v.sort_by(|a, b| b.1.total_cmp(&a.1));
+            Ok(v)
         }
     }
 
+    /// A detector that counts how often it is asked.
+    struct Counting(std::sync::atomic::AtomicUsize, FixedLid);
+    impl Counting {
+        fn new(probs: Vec<(Language, f32)>) -> Arc<Self> {
+            Arc::new(Self(Default::default(), FixedLid(probs)))
+        }
+        fn calls(&self) -> usize {
+            self.0.load(std::sync::atomic::Ordering::Relaxed)
+        }
+    }
+    impl LanguageDetector for Counting {
+        fn detect(&self, pcm: &[f32], allowed: &[Language]) -> Result<Vec<(Language, f32)>> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.1.detect(pcm, allowed)
+        }
+    }
+
+    use Language::*;
+    const INDIAN: [Language; 4] = [Hindi, Gujarati, Marathi, Odia];
+
+    fn cascade(
+        first: Vec<(Language, f32)>,
+        second: Vec<(Language, f32)>,
+    ) -> (CascadeDetector, Arc<Counting>, Arc<Counting>) {
+        let (first, second) = (Counting::new(first), Counting::new(second));
+        let c = CascadeDetector::new(first.clone(), second.clone(), INDIAN.to_vec());
+        (c, first, second)
+    }
+
+    fn top(c: &CascadeDetector, allowed: &[Language]) -> (Language, f32) {
+        let out = c.detect(&[], allowed).unwrap();
+        let sum: f32 = out.iter().map(|p| p.1).sum();
+        assert!((sum - 1.0).abs() < 1e-4, "probabilities sum to 1: {out:?}");
+        assert!(out.iter().all(|(l, _)| allowed.contains(l)), "{out:?}");
+        out[0]
+    }
+
+    /// The case the old rule lost: a short Gujarati sentence. Whisper hears no Indian language
+    /// in it (measured on a live recording: Chinese 0.78, Spanish 0.11, English 0.07) and
+    /// IndicConformer is sure of Gujarati.
     #[test]
-    fn cascade_redistributes_the_indic_share() {
-        use Language::*;
-        let whisper = Arc::new(FixedLid(vec![(Tamil, 0.6), (English, 0.3), (Telugu, 0.1)]));
-        let indic = Arc::new(FixedLid(vec![(Telugu, 0.9), (Tamil, 0.1)]));
-        let c = CascadeDetector::new(whisper, indic, vec![Tamil, Telugu, Odia]);
-        let p = c.detect(&[], &[English, Tamil, Telugu]).unwrap();
-        assert_eq!(p[0].0, Telugu);
-        assert!((p[0].1 - 0.63).abs() < 1e-6, "{p:?}");
-        assert_eq!(p[1], (English, 0.3));
-        assert!((p[2].1 - 0.07).abs() < 1e-6);
+    fn a_short_indian_sentence_the_first_stage_mishears_stays_indian() {
+        let (c, _, _) = cascade(
+            vec![
+                (Chinese, 0.78),
+                (Spanish, 0.11),
+                (English, 0.07),
+                (French, 0.04),
+            ],
+            vec![(Gujarati, 0.97), (Hindi, 0.02), (Marathi, 0.01)],
+        );
+        let all = [
+            English, Chinese, Spanish, French, Hindi, Gujarati, Marathi, Odia,
+        ];
+        let (lang, p) = top(&c, &all);
+        assert_eq!(lang, Gujarati);
+        assert!(p > 0.7, "{p}");
+    }
+
+    /// Real English: Whisper is sure of it and IndicConformer hesitates between its languages.
+    #[test]
+    fn clear_english_stays_english() {
+        let (c, _, _) = cascade(
+            vec![(English, 0.999), (Spanish, 0.001)],
+            vec![(Marathi, 0.35), (Hindi, 0.3), (Gujarati, 0.2), (Odia, 0.15)],
+        );
+        let (lang, p) = top(&c, &[English, Hindi, Gujarati]);
+        assert_eq!(lang, English);
+        assert!(p > 0.9, "{p}");
+    }
+
+    /// Whisper sure of English against an IndicConformer that is sure of Hindi (Hindi with
+    /// English words does this): by default the first stage keeps it, and a lean towards the
+    /// group hands it to the second.
+    #[test]
+    fn the_lean_decides_a_sentence_that_could_be_either() {
+        let first = vec![(English, 0.995), (Chinese, 0.005)];
+        let second = vec![(Hindi, 0.9), (Gujarati, 0.05), (Marathi, 0.05)];
+        let (c, _, _) = cascade(first.clone(), second.clone());
+        assert_eq!(top(&c, &[English, Hindi, Gujarati]).0, English);
+        let (c, _, _) = cascade(first, second);
+        assert_eq!(top(&c.lean(1.5), &[English, Hindi, Gujarati]).0, Hindi);
     }
 
     #[test]
-    fn indic_share_beats_a_weak_english_lead() {
-        use Language::*;
-        // Bengali speech with English loanwords: English leads at 0.40, but the Indic
-        // languages hold 0.60 together.
-        let whisper = Arc::new(FixedLid(vec![(English, 0.4), (Hindi, 0.3), (Bengali, 0.3)]));
-        let indic = Arc::new(FixedLid(vec![(Bengali, 0.5), (Odia, 0.3), (Hindi, 0.2)]));
-        let c = CascadeDetector::new(whisper, indic, vec![Hindi, Bengali, Odia]);
-        let p = c.detect(&[], &[English, Hindi, Bengali, Odia]).unwrap();
-        assert_eq!(p[0].0, Bengali, "{p:?}");
-        assert!((p[0].1 - 0.6).abs() < 1e-6);
-        // A confident English segment is left alone.
-        let whisper = Arc::new(FixedLid(vec![(English, 0.7), (Hindi, 0.3)]));
-        let indic = Arc::new(FixedLid(vec![(Hindi, 1.0)]));
-        let c = CascadeDetector::new(whisper, indic, vec![Hindi]);
-        assert_eq!(c.detect(&[], &[English, Hindi]).unwrap()[0].0, English);
+    fn any_real_group_share_from_the_first_stage_counts() {
+        // Whisper splits between English and Hindi; IndicConformer says Gujarati.
+        let (c, _, _) = cascade(
+            vec![(English, 0.55), (Hindi, 0.4), (Urdu, 0.05)],
+            vec![(Gujarati, 0.6), (Hindi, 0.4)],
+        );
+        let (lang, p) = top(&c, &[English, Hindi, Gujarati, Odia]);
+        assert_eq!(
+            lang, Gujarati,
+            "the group by both stages, the language by the second"
+        );
+        assert!(p > 0.5, "{p}");
     }
 
     #[test]
-    fn cascade_keeps_the_first_stage_when_it_is_sure_of_a_non_group_language() {
-        use Language::*;
-        let whisper = Arc::new(FixedLid(vec![(English, 0.95), (Hindi, 0.05)]));
-        let indic = Arc::new(FixedLid(vec![(Telugu, 1.0)]));
-        let c = CascadeDetector::new(whisper, indic, vec![Hindi, Telugu]);
-        let p = c.detect(&[], &[English, Hindi, Telugu]).unwrap();
-        assert_eq!(p, vec![(English, 0.95), (Hindi, 0.05)]);
+    fn the_rule_follows_its_three_inputs() {
+        let r = GroupRule::default();
+        let base = r.group_probability(0.0, 0.97, 0.6);
+        assert!(r.group_probability(0.05, 0.97, 0.6) > base, "group share");
+        assert!(
+            r.group_probability(0.0, 0.7, 0.6) > base,
+            "first stage unsure"
+        );
+        assert!(
+            r.group_probability(0.0, 0.97, 0.95) > base,
+            "second stage sure"
+        );
+        // The fitted numbers: sure English with a hesitant second stage, and the reverse.
+        assert!(r.group_probability(0.0, 0.999, 0.35) < 0.15);
+        assert!(r.group_probability(0.0, 0.7, 0.97) > 0.75);
+        assert!(r.group_probability(0.5, 0.45, 0.9) > 0.97);
+    }
+
+    #[test]
+    fn only_group_languages_allowed_skips_the_first_stage() {
+        let (c, first, second) = cascade(
+            vec![(English, 0.9), (Hindi, 0.1)],
+            vec![(Gujarati, 0.5), (Hindi, 0.3), (Marathi, 0.2)],
+        );
+        let out = c.detect(&[], &[Hindi, Gujarati]).unwrap();
+        assert_eq!(out[0].0, Gujarati);
+        assert!(
+            (out[0].1 - 0.625).abs() < 1e-4,
+            "renormalized over the two: {out:?}"
+        );
+        assert_eq!(first.calls(), 0);
+        assert_eq!(second.calls(), 1);
+    }
+
+    #[test]
+    fn no_group_language_allowed_skips_the_second_stage() {
+        let (c, first, second) = cascade(
+            vec![(English, 0.6), (French, 0.3), (Hindi, 0.1)],
+            vec![(Hindi, 1.0)],
+        );
+        let out = c.detect(&[], &[English, French]).unwrap();
+        assert_eq!(out[0].0, English);
+        assert_eq!((first.calls(), second.calls()), (1, 0));
+    }
+
+    #[test]
+    fn a_narrow_list_is_judged_on_every_language_the_stages_know() {
+        // English and Hindi allowed. Whisper hears Chinese (0.8): it is unsure of English,
+        // and the second stage is sure of Gujarati, a language that is not allowed. The
+        // sentence is Indian; of the allowed languages that leaves Hindi.
+        let (c, first, second) = cascade(
+            vec![(Chinese, 0.8), (English, 0.2)],
+            vec![(Gujarati, 0.9), (Hindi, 0.1)],
+        );
+        let (lang, _) = top(&c, &[English, Hindi]);
+        assert_eq!(lang, Hindi);
+        assert_eq!((first.calls(), second.calls()), (1, 1));
+    }
+
+    #[test]
+    fn a_group_language_the_first_stage_cannot_identify_stays_reachable() {
+        // Whisper has no Odia: the second stage finds it.
+        let (c, _, _) = cascade(
+            vec![(Hindi, 0.5), (English, 0.3), (Chinese, 0.2)],
+            vec![(Odia, 0.9), (Hindi, 0.1)],
+        );
+        assert_eq!(top(&c, &[English, Hindi, Odia]).0, Odia);
+    }
+
+    #[test]
+    fn a_second_stage_without_an_answer_leaves_the_first() {
+        let (c, _, _) = cascade(vec![(English, 0.7), (Hindi, 0.3)], vec![]);
+        assert_eq!(top(&c, &[English, Hindi]).0, English);
     }
 }

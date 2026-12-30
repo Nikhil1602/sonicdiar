@@ -100,12 +100,16 @@ processing on and no transcription. Unknown fields are an error, so typos are ca
 
 `transcription`:
 
+**Indian languages.** With IndicConformer installed, a session uses it for the Indian languages without further settings. If `languages` (or a fixed `language`) names only Indian languages, Whisper is not loaded at all. A language with no engine (Odia without IndicConformer, for example) is an error at start, and Indian languages that would run on Whisper are reported as a `warning` event.
+
 | Field | Default | Meaning |
 |---|---|---|
 | `language` | `"auto"` | `"auto"` or `en`, `zh`, `es`, `fr`, `bn`, `gu`, `hi`, `kn`, `ml`, `mr`, `pa`, `ta`, `te`, `or`, `ur`. |
-| `whisper_model` | `"ggml-large-v3-turbo-q5_0.bin"` | Whisper model file (group `asr`); `null` for IndicConformer only. |
-| `indic` | `false` | IndicConformer for the 11 Indian languages (group `indic`, 2.5 GB, gated). |
-| `indic_lm` | `null` | Directory of word language models for IndicConformer. |
+| `languages` | `[]` | The languages Auto chooses from, for example `["hi", "en"]`; empty means all of them. Naming the meeting's languages makes Auto more reliable on short and mixed speech. |
+| `mixed_speech` | `"auto"` | Speech that mixes an Indian language with English. `"auto"`: each sentence is written in the language the two engines find it to be in; a sentence with many English words can still be taken for English, and Whisper then writes all of it in English. `"native"`: a sentence that could be either is written in the Indian language, word for word (English words in its script); sentences that are clearly English are still written in English. Needs IndicConformer and at least one Indian language among the session's languages. See [language-identification.md](language-identification.md). |
+| `whisper_model` | `"ggml-large-v3-turbo-q5_0.bin"` | Whisper model file (group `asr`); `null` for IndicConformer only. Loaded only if a language of the session needs it. |
+| `indic` | `null` | IndicConformer for the 11 Indian languages (group `indic`, 2.5 GB, gated). `null`: on when it is installed. `false` sends Indian languages to Whisper, which makes several times more errors on them. |
+| `indic_lm` | `null` | Directory of word language models for IndicConformer (`<code>.bin`). `null`: `<models_dir>/lm` when it exists. `"none"`: no language model. |
 | `partials` | `true` | `partial` events while someone speaks. |
 | `numbers_as_digits` | `true` | Spoken numbers as digits (Indian languages). |
 | `gpu`, `gpu_device` | `false`, `0` | Whisper on the GPU (GPU builds only). |
@@ -220,8 +224,11 @@ cargo run --release -p sonicdiar-ui -- --models models
 - **Controls:** Start, Pause, Resume and Stop, a session clock, and a level history for the mic and system audio.
 - **Settings** (the Setup tab):
   - language (Auto-detect by default, or one of the 15 languages);
+  - the languages in this meeting, which narrow Auto;
+  - mixed speech: left to Auto, or leaning towards the Indian language ("Keep the words as spoken");
+  - Whisper on the graphics card, in a build with GPU support (`--features vulkan`), and which card;
   - speech model (any downloaded Whisper model, or off);
-  - IndicConformer;
+  - IndicConformer (on by default when it is installed; the page shows whether its language models were found);
   - microphone and system audio device (both can also be switched while recording);
   - speaker labels and overlap marking;
   - live partial text;

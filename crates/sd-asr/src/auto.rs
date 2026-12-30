@@ -41,10 +41,34 @@ pub fn same_speech_target(
         .map_or(language, |m| m.1)
 }
 
+/// Adds the probability of each language written as another ([`SAME_SPEECH`]) to that other
+/// language, when both are in `probs`, and drops it; `probs` is left sorted, highest first.
+///
+/// A detector that cannot tell the two apart splits one spoken language's probability
+/// between them; apart, each half can lose to a third language that deserves neither.
+pub fn fold_same_speech(probs: &mut Vec<(Language, f32)>) {
+    for (from, to) in SAME_SPEECH {
+        let (Some(i), Some(j)) = (
+            probs.iter().position(|p| p.0 == from),
+            probs.iter().position(|p| p.0 == to),
+        ) else {
+            continue;
+        };
+        probs[j].1 += probs[i].1;
+        probs.remove(i);
+    }
+    probs.sort_by(|a, b| b.1.total_cmp(&a.1));
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct AutoConfig {
     /// A detection at least this probable on a segment at least `min_confident_s` long is
     /// accepted without the prior.
+    ///
+    /// Sentences in a live conversation are 1 to 3 s long and speakers of two or three
+    /// languages change language between them, so a clear detection must not wait for the
+    /// session to come round: with 0.8 and 3 s, a Gujarati sentence detected at 0.68 after
+    /// four English ones was written as English (docs/language-identification.md).
     pub confident_prob: f32,
     pub min_confident_s: f32,
     /// Weight of the prior (0 = ignore, 1 = full Bayesian combination).
@@ -56,8 +80,8 @@ pub struct AutoConfig {
 impl Default for AutoConfig {
     fn default() -> Self {
         Self {
-            confident_prob: 0.8,
-            min_confident_s: 3.0,
+            confident_prob: 0.6,
+            min_confident_s: 1.0,
             prior_weight: 0.7,
             decay: 0.7,
         }
@@ -196,7 +220,11 @@ mod tests {
 
     #[test]
     fn a_sustained_switch_wins_even_when_unsure() {
-        let mut s = SessionLanguage::new(AutoConfig::default());
+        // 0.7 counts as unsure here, to exercise the session's own way of following a change.
+        let mut s = SessionLanguage::new(AutoConfig {
+            confident_prob: 0.8,
+            ..AutoConfig::default()
+        });
         for _ in 0..4 {
             s.decide(&[(Hindi, 0.9), (Gujarati, 0.1)], 6.0);
         }
@@ -212,6 +240,34 @@ mod tests {
         // Decisions follow by the third segment; the dominant (decayed) language by the sixth.
         assert_eq!(&chosen[2..], &[Gujarati; 4], "{chosen:?}");
         assert_eq!(s.current(), Some(Gujarati));
+    }
+
+    #[test]
+    fn one_spoken_language_split_in_two_is_counted_once() {
+        // Hindi speech: the model gives Hindi and Urdu a third each, Punjabi a little more.
+        let mut probs = vec![(Punjabi, 0.36), (Urdu, 0.33), (Hindi, 0.31)];
+        fold_same_speech(&mut probs);
+        assert_eq!(probs[0].0, Hindi);
+        assert!((probs[0].1 - 0.64).abs() < 1e-6);
+        assert_eq!(probs.len(), 2, "Urdu is counted on Hindi: {probs:?}");
+        // Hindi is not a candidate: Urdu stays.
+        let mut probs = vec![(Urdu, 0.6), (Punjabi, 0.4)];
+        fold_same_speech(&mut probs);
+        assert_eq!(probs, vec![(Urdu, 0.6), (Punjabi, 0.4)]);
+    }
+
+    #[test]
+    fn a_sure_short_sentence_switches_at_once() {
+        // Live sentences are 1 to 3 s long; a confident one must not wait for the session.
+        let mut s = SessionLanguage::new(AutoConfig::default());
+        for _ in 0..5 {
+            s.decide(&[(English, 0.95), (Hindi, 0.05)], 2.0);
+        }
+        let d = s
+            .decide(&[(Gujarati, 0.68), (English, 0.3), (Chinese, 0.02)], 1.5)
+            .unwrap();
+        assert_eq!(d.language, Gujarati);
+        assert!(!d.prior_overrode);
     }
 
     #[test]

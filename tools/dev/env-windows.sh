@@ -1,4 +1,5 @@
 # Source in Git Bash before building sd-asr (whisper.cpp) on Windows:  . tools/dev/env-windows.sh
+# (PowerShell:  . tools\dev\env-windows.ps1)
 #
 # 1. CMake: Visual Studio's bundled CMake if none is on PATH.
 # 2. libclang for bindgen: set LIBCLANG_PATH to a directory containing libclang.dll (LLVM, or

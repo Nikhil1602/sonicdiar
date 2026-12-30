@@ -258,6 +258,12 @@ details.group[open] > summary { margin-bottom: 12px; }
 .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 11px; }
 .row2 .field { margin: 0; }
 .hint { font-size: 12.5px; color: var(--muted); margin-top: 6px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chipbtn { font: inherit; font-size: 12.5px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line);
+  background: var(--panel); color: var(--ink); cursor: pointer; }
+.chipbtn:hover:not(:disabled) { border-color: var(--accent); }
+.chipbtn[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+.chipbtn:disabled { opacity: .45; cursor: not-allowed; }
 
 .models .item { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); font-size: 13px; }
 .models .item:first-child { border-top: none; padding-top: 0; }
@@ -431,12 +437,26 @@ pre.cfg { margin: 8px 0; max-height: 280px; overflow: auto; font-size: 12px; bac
           <label for="lang">Language</label>
           <select id="lang"></select>
         </div>
+        <div class="field" id="langs-field">
+          <label id="langs-label">Languages in this meeting</label>
+          <div class="chips" id="langs" role="group" aria-labelledby="langs-label"></div>
+          <p class="hint" id="langs-hint"></p>
+        </div>
+        <div class="field" id="mixed-field">
+          <label for="mixed">An Indian language mixed with English</label>
+          <select id="mixed">
+            <option value="auto">Auto decides each sentence</option>
+            <option value="native">Keep the words as spoken</option>
+          </select>
+          <p class="hint" id="mixed-hint"></p>
+        </div>
         <div class="field">
           <label for="model">Speech model</label>
           <select id="model"></select>
-          <p class="hint">Without a GPU, Whisper small keeps up live; the large models fall behind (see docs/asr-speed.md).</p>
+          <p class="hint">On the processor, Whisper small keeps up live; the large models fall behind (see docs/asr-speed.md).</p>
         </div>
-        <label class="check"><input type="checkbox" id="indic"><span>Use IndicConformer<small>Better for Indian languages; Odia needs it.</small></span></label>
+        <label class="check"><input type="checkbox" id="gpu"><span>Run Whisper on the graphics card<small id="gpu-note"></small></span></label>
+        <label class="check"><input type="checkbox" id="indic"><span>Use IndicConformer for Indian languages<small id="indic-note"></small></span></label>
         <label class="check"><input type="checkbox" id="partials" checked><span>Show words while someone is speaking<small>Live partial text, replaced by the final text.</small></span></label>
       </section>
 
@@ -469,6 +489,10 @@ pre.cfg { margin: 8px 0; max-height: 280px; overflow: auto; font-size: 12px; bac
           <div class="field">
             <label for="threads">CPU threads</label>
             <input type="number" id="threads" min="1" max="64" placeholder="auto">
+          </div>
+          <div class="field">
+            <label for="gpu-device">Graphics card</label>
+            <select id="gpu-device"><option value="0">Card 0</option><option value="1">Card 1</option><option value="2">Card 2</option><option value="3">Card 3</option></select>
           </div>
         </div>
         <label class="check"><input type="checkbox" id="agc"><span>Mic gain control</span></label>
@@ -686,7 +710,7 @@ const findBanner = (key) => [...$("banners").children].find((b) => b.dataset.key
 function clearBanner(key) { const b = findBanner(key); if (b) b.remove(); }
 
 // ---------------------------------------------------------------- settings
-const SETTINGS = ["lang", "model", "indic", "mic", "system", "diar", "overlap", "partials", "aec", "threads", "agc"];
+const SETTINGS = ["lang", "mixed", "model", "indic", "gpu", "gpu-device", "mic", "system", "diar", "overlap", "partials", "aec", "threads", "agc"];
 
 function have(id) { return !!info && info.models.some((m) => m.id === id && m.present); }
 function haveGroup(g) { return !!info && info.models.some((m) => m.group === g && m.present); }
@@ -712,7 +736,9 @@ function fillSettings() {
   model.value = present(want) || want === "" && saved.model !== undefined ? want
     : present(def) ? def : (asr.find((m) => m.present) || { file: "" }).file;
 
-  $("indic").checked = haveGroup("indic") && !!keep("indic");
+  // On whenever it is installed, unless it was switched off here: Whisper makes several times
+  // more errors on Indian languages, so the unticked box must be a choice, never a default.
+  $("indic").checked = haveGroup("indic") && store.get("sonicdiar-ui-indic", "on") !== "off";
   $("indic").disabled = !haveGroup("indic");
 
   for (const [id, list, label] of [["mic", info.inputs, "microphone"], ["system", info.outputs, "output"]]) {
@@ -735,6 +761,9 @@ function fillSettings() {
   $("aec").value = keep("aec") || "auto";
   $("threads").value = keep("threads") || "";
   $("agc").checked = !!keep("agc");
+  $("gpu").checked = !!info.gpu_build && !!keep("gpu");
+  $("gpu-device").value = ["0", "1", "2", "3"].includes(keep("gpu-device")) ? keep("gpu-device") : "0";
+  $("mixed").value = keep("mixed") === "native" ? "native" : "auto";
   fillLanguages(keep("lang") || "auto");
   settingsChanged();
 }
@@ -757,7 +786,79 @@ function forced(id) {
   if (id === "indic") return !haveGroup("indic");
   if (id === "diar") return !have("wespeaker-resnet34-lm");
   if (id === "overlap") return !have("pyannote-segmentation-3.0");
+  if (id === "gpu") return !info.gpu_build;
   return false;
+}
+
+// The languages Auto is narrowed to (codes); none picked means every language.
+let picked = store.get("sonicdiar-ui-languages", []);
+if (!Array.isArray(picked)) picked = [];
+
+/// Whether a language has an engine with the current settings.
+function usable(l) { return ($("model").value !== "" && l.whisper) || ($("indic").checked && l.indic); }
+
+/// The picked languages that can be used, in the list's order.
+function pickedLanguages() {
+  if (!info || $("lang").value !== "auto") return [];
+  return info.languages.filter((l) => picked.includes(l.code) && usable(l)).map((l) => l.code);
+}
+
+function renderLangs() {
+  const field = $("langs-field");
+  field.hidden = !info || !transcribing() || $("lang").value !== "auto";
+  if (field.hidden) return;
+  const locked = phase !== "idle";
+  $("langs").replaceChildren(...info.languages.map((l) => el("button", {
+    type: "button", class: "chipbtn", "aria-pressed": String(picked.includes(l.code) && usable(l)),
+    disabled: locked || !usable(l), title: usable(l) ? "" : "Needs IndicConformer",
+    onclick: () => {
+      picked = picked.includes(l.code) ? picked.filter((c) => c !== l.code) : [...picked, l.code];
+      store.set("sonicdiar-ui-languages", picked);
+      settingsChanged();
+    } }, l.name)));
+  const on = info.languages.filter((l) => picked.includes(l.code) && usable(l));
+  const viaWhisper = on.filter((l) => l.indic && !$("indic").checked);
+  $("langs-hint").textContent = !on.length
+      ? "None picked: Auto chooses among every language. Picking the ones you expect makes it more reliable, most of all on short sentences."
+    : viaWhisper.length ? `Without IndicConformer, Whisper transcribes ${viaWhisper.map((l) => l.name).join(", ")}, with several times more errors.`
+    : on.every((l) => l.indic) ? "Auto chooses only between these. They are all Indian languages, so Whisper is not loaded."
+    : "Auto chooses only between these.";
+}
+
+/// Whether a sentence that could be either is written in the Indian language.
+function keepAsSpoken() {
+  return $("indic").checked && $("lang").value === "auto" && $("mixed").value === "native";
+}
+
+function renderMixed() {
+  const field = $("mixed-field");
+  field.hidden = !info || !transcribing() || $("lang").value !== "auto" || !haveGroup("indic");
+  if (field.hidden) return;
+  $("mixed-hint").textContent = !$("indic").checked ? "Needs IndicConformer."
+    : keepAsSpoken() ? "A sentence that could be either is written in the Indian language, word for word, English words in its script. A sentence that is clearly English is still written in English."
+    : "Each sentence is written in the language it is in. If Hindi or Gujarati sentences with English words still come out in English, choose “Keep the words as spoken”.";
+}
+
+/// Whether Whisper is asked to run on the graphics card.
+function onGpu() { return !!info && !!info.gpu_build && $("model").value !== "" && $("gpu").checked; }
+
+function renderGpuNote() {
+  if (!info) return;
+  $("gpu-note").textContent = !info.gpu_build
+    ? "This build cannot use it. Start the page from a build with GPU support: add --features vulkan to the cargo command (needs the Vulkan SDK)."
+    : $("model").value === "" ? "Only Whisper can use it, and Whisper is off."
+    : onGpu() ? `On, card ${$("gpu-device").value}. If Task Manager shows the other card working, change “Graphics card” under Advanced. IndicConformer stays on the processor, where it is fast.`
+    : "Off: Whisper runs on the processor.";
+}
+
+function renderIndicNote() {
+  if (!info) return;
+  const bundle = info.models.find((m) => m.group === "indic"), lm = info.lm_languages || [];
+  $("indic-note").textContent = !haveGroup("indic")
+    ? `Not downloaded (${bundle ? megabytes(bundle.size) : "about 2.5 GB"}, under Models). Until then Whisper handles Indian languages, with several times more errors, and Odia not at all.`
+    : !$("indic").checked ? "Off: Whisper handles Indian languages, with several times more errors."
+    : lm.length ? `On. Language models found for ${lm.length} ${lm.length === 1 ? "language" : "languages"}.`
+    : "On. No language models in the models folder (lm), so decoding is plain.";
 }
 
 function transcribing() { return $("model").value !== "" || $("indic").checked; }
@@ -773,9 +874,13 @@ function buildConfig() {
     gain_control: $("agc").checked,
     transcription: transcribing() ? {
       language: $("lang").value,
+      languages: pickedLanguages(),
+      mixed_speech: keepAsSpoken() ? "native" : "auto",
       whisper_model: model || null,
       indic,
       partials: $("partials").checked,
+      gpu: onGpu(),
+      gpu_device: onGpu() ? parseInt($("gpu-device").value, 10) || 0 : 0,
       threads: threads > 0 ? threads : null,
     } : null,
     diarization: transcribing() && $("diar").checked ? { overlap: $("overlap").checked } : null,
@@ -798,6 +903,7 @@ function settingsChanged() {
 
 for (const id of SETTINGS) {
   $(id).addEventListener("change", async (ev) => {
+    if (id === "indic") store.set("sonicdiar-ui-indic", ev.target.checked ? "on" : "off");
     if (id === "model" || id === "indic") fillLanguages($("lang").value);
     const live = ev.target.dataset.live;
     if (live && (phase === "recording" || phase === "paused")) {
@@ -830,6 +936,10 @@ function applyPhase() {
     const liveField = !!$(id).dataset.live;
     $(id).disabled = (phase !== "idle" && !(liveField && live)) || baseDisabled(id);
   }
+  renderLangs();
+  renderMixed();
+  renderIndicNote();
+  renderGpuNote();
   $("settings-hint").textContent = phase === "idle"
     ? "Devices can also be switched while recording."
     : "Recording: only the devices can be changed now.";
@@ -841,6 +951,9 @@ function baseDisabled(id) {
   if (id === "diar") return !have("wespeaker-resnet34-lm") || !transcribing();
   if (id === "overlap") return !have("pyannote-segmentation-3.0") || !transcribing() || !$("diar").checked;
   if (id === "lang" || id === "partials" || id === "threads") return !transcribing();
+  if (id === "mixed") return !transcribing() || !$("indic").checked;
+  if (id === "gpu") return !info.gpu_build || $("model").value === "";
+  if (id === "gpu-device") return !onGpu();
   return false;
 }
 

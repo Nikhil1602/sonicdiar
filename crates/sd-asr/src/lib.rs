@@ -10,6 +10,7 @@
 //! * [`indic`]: IndicConformer-600M for the 11 Indic product languages, Odia included.
 //! * [`ctc_beam`]: CTC prefix beam search with language-model fusion.
 //! * [`itn`]: spoken numbers written as digits (languages with verified tables).
+//! * [`langfit`]: which language a multilingual CTC model heard, from its frame probabilities.
 //! * [`lm`]: word n-gram language models (Kneser-Ney) for beam-search decoding.
 //! * [`router`]: picks the engine per language; cascades language detection.
 
@@ -20,6 +21,7 @@ pub mod ctc_beam;
 pub mod indic;
 pub mod itn;
 pub mod lang;
+pub mod langfit;
 pub mod lm;
 pub mod metrics;
 pub mod router;

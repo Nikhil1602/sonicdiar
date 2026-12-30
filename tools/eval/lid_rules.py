@@ -1,4 +1,9 @@
-"""Compare Auto language-ID rules offline, on `sdctl asr eval --mode lid` output with
+"""NOTE (December 2026): this script mirrors the identification rules used before
+docs/language-identification.md (share-based cascade, group_first). The engine now uses
+sd_asr::langfit and router::GroupRule, and `probs_indicconformer` in new TSVs holds the new
+probabilities, so the numbers printed here no longer describe the product.
+
+Compare Auto language-ID rules offline, on `sdctl asr eval --mode lid` output with
 per-stage probabilities (columns probs_whisper, probs_indicconformer).
 
     python tools/eval/lid_rules.py target/eval/cascade-lid.tsv [bench/data/fleurs]

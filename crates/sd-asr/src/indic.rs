@@ -812,43 +812,34 @@ impl IndicConformer {
         }
     }
 
-    /// Language identification among `allowed` (those this model supports): each language's
-    /// share of the non-blank probability mass over the utterance, highest first.
+    /// Language identification among `allowed` (those this model supports): probabilities,
+    /// highest first.
+    ///
+    /// Every language of the model is scored on how well it explains the utterance
+    /// ([`crate::langfit`]), then the candidates are compared. The scores do not depend on
+    /// the candidates, so a narrower list only renormalizes.
     pub fn detect(&self, pcm: &[f32], allowed: &[Language]) -> Result<Vec<(Language, f32)>> {
-        let candidates: Vec<(Language, &LangVocab)> = allowed
-            .iter()
-            .filter_map(|l| self.langs.get(l).map(|v| (*l, v)))
+        let known = self.languages();
+        let candidates: Vec<usize> = (0..known.len())
+            .filter(|&i| allowed.contains(&known[i]))
             .collect();
         if candidates.is_empty() {
             return Ok(Vec::new());
         }
         let logits = self.logits(pcm)?;
-        let mut mass = vec![0.0f64; candidates.len()];
-        for t in 0..logits.frames {
-            let f = logits.frame(t);
-            let max = f.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-            let total: f64 = f.iter().map(|&v| ((v - max) as f64).exp()).sum();
-            for (m, (_, v)) in mass.iter_mut().zip(&candidates) {
-                let tokens = &v.positions[..v.positions.len() - 1];
-                *m += tokens
-                    .iter()
-                    .map(|&p| ((f[p] - max) as f64).exp())
-                    .sum::<f64>()
-                    / total;
-            }
-        }
-        let sum: f64 = mass.iter().sum();
+        let tokens: Vec<&[usize]> = known
+            .iter()
+            .map(|l| {
+                let p = &self.langs[l].positions;
+                &p[..p.len() - 1]
+            })
+            .collect();
+        let fits = crate::langfit::language_fits(&logits.data, logits.vocab, self.blank, &tokens);
+        let scores: Vec<f32> = candidates.iter().map(|&i| fits[i].score()).collect();
         let mut out: Vec<(Language, f32)> = candidates
             .iter()
-            .zip(&mass)
-            .map(|((l, _), m)| {
-                let p = if sum > 0.0 {
-                    m / sum
-                } else {
-                    1.0 / candidates.len() as f64
-                };
-                (*l, p as f32)
-            })
+            .map(|&i| known[i])
+            .zip(crate::langfit::posterior(&scores))
             .collect();
         out.sort_by(|a, b| b.1.total_cmp(&a.1));
         Ok(out)

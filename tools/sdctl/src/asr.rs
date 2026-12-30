@@ -114,6 +114,10 @@ pub struct IndicOpts {
     /// verified number table exists).
     #[arg(long)]
     pub no_itn: bool,
+    /// Auto with both engines: lean towards the Indian languages (positive) or away from
+    /// them when a sentence could be either.
+    #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
+    pub auto_lean: f32,
 }
 
 #[derive(clap::Args)]
@@ -192,6 +196,13 @@ pub struct EvalArgs {
     /// Whisper: the original full 30 s window for transcription and detection (slower).
     #[arg(long)]
     full_window: bool,
+    /// Evaluate on this many seconds of each utterance, from where its speech starts (plus
+    /// --clip-offset): live sentences are 1 to 3 s long, FLEURS utterances about 12 s.
+    #[arg(long)]
+    pub clip_seconds: Option<f32>,
+    /// With --clip-seconds: start this many seconds after the speech starts.
+    #[arg(long, default_value_t = 0.0)]
+    pub clip_offset: f32,
     /// Write every hypothesis to this TSV.
     #[arg(long)]
     out: Option<PathBuf>,
@@ -305,6 +316,7 @@ impl IndicOpts {
             lm_beta: self.lm_beta,
             lm_unk: self.lm_unk,
             numbers_as_digits: !self.no_itn,
+            auto_lean: self.auto_lean,
         }
     }
 }
@@ -352,6 +364,29 @@ fn transcribe(a: TranscribeArgs) -> CliResult {
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// `seconds` of `pcm` (16 kHz) starting `offset` seconds after its speech starts: the first
+/// 20 ms frame louder than a tenth of the loud frames' level (95th percentile), less 50 ms.
+/// Shorter if the utterance ends first.
+fn clip(pcm: &[f32], offset: f32, seconds: f32) -> Vec<f32> {
+    const FRAME: usize = 320;
+    let rms: Vec<f32> = pcm
+        .as_chunks::<FRAME>()
+        .0
+        .iter()
+        .map(|f| (f.iter().map(|v| v * v).sum::<f32>() / FRAME as f32).sqrt())
+        .collect();
+    if rms.is_empty() {
+        return pcm.to_vec();
+    }
+    let mut sorted = rms.clone();
+    sorted.sort_by(f32::total_cmp);
+    let loud = sorted[(sorted.len() - 1) * 95 / 100];
+    let onset = rms.iter().position(|&v| v > 0.1 * loud).unwrap_or(0) * FRAME;
+    let start = (onset.saturating_sub(800) + (offset.max(0.0) * 16_000.0) as usize).min(pcm.len());
+    let end = (start + (seconds.max(0.0) * 16_000.0) as usize).min(pcm.len());
+    pcm[start..end].to_vec()
 }
 
 fn read_wav_16k(path: &std::path::Path) -> Result<Vec<f32>, Box<dyn std::error::Error>> {
@@ -483,6 +518,10 @@ fn eval(a: EvalArgs) -> CliResult {
                 continue;
             };
             let pcm = read_wav_16k(&dir.join(file))?;
+            let pcm = match a.clip_seconds {
+                Some(seconds) => clip(&pcm, a.clip_offset, seconds),
+                None => pcm,
+            };
             let t = Instant::now();
             // Auto: each stage's own probabilities, for offline analysis of the combination.
             let mut stage_probs = Vec::new();

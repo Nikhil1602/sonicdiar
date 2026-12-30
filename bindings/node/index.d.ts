@@ -22,8 +22,14 @@ export interface ModelInfo {
 
 export interface Transcription {
   language?: string;
+  /** The languages Auto chooses from, e.g. ['hi', 'en']; empty: all of them. */
+  languages?: string[];
+  /** Mixed speech (Hindi with English words): 'native' writes a sentence that could be either in the Indian language, word for word; clearly English sentences stay English. */
+  mixed_speech?: 'auto' | 'native';
   whisper_model?: string | null;
-  indic?: boolean;
+  /** IndicConformer for the Indian languages; null (the default): on when it is installed. */
+  indic?: boolean | null;
+  /** Language-model directory; null (the default): `<models_dir>/lm` when it exists; 'none': off. */
   indic_lm?: string | null;
   partials?: boolean;
   numbers_as_digits?: boolean;

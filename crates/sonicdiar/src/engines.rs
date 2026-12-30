@@ -26,6 +26,10 @@ pub struct IndicOptions {
     pub lm_unk: f32,
     /// Write spoken numbers as digits where a verified number table exists.
     pub numbers_as_digits: bool,
+    /// Auto with both engines: added to the evidence that a sentence is in an Indian language
+    /// (`sd_asr::router::GroupRule`). 0 is the measured balance; a positive lean writes a
+    /// sentence that could be either in the Indian language.
+    pub auto_lean: f32,
 }
 
 impl Default for IndicOptions {
@@ -38,6 +42,7 @@ impl Default for IndicOptions {
             lm_beta: 0.5,
             lm_unk: -5.0,
             numbers_as_digits: true,
+            auto_lean: 0.0,
         }
     }
 }
@@ -95,8 +100,8 @@ pub struct Engines {
 impl Engines {
     /// Loads Whisper (from a ggml model file) and/or IndicConformer (from its assets
     /// directory). Indic languages go to IndicConformer when it is loaded; with both engines,
-    /// Auto runs Whisper's language detection, then IndicConformer's within the Indic
-    /// languages.
+    /// Auto decides from both whether a sentence is in an Indian language, then asks
+    /// IndicConformer which one, or Whisper which of the others.
     pub fn load(
         whisper: Option<&Path>,
         indic: Option<&Path>,
@@ -155,11 +160,10 @@ impl Engines {
         }
         let detector: Arc<dyn LanguageDetector> = match detectors.as_slice() {
             [one] => one.clone(),
-            [first, second] => Arc::new(CascadeDetector::new(
-                first.clone(),
-                second.clone(),
-                indic_langs,
-            )),
+            [first, second] => Arc::new(
+                CascadeDetector::new(first.clone(), second.clone(), indic_langs)
+                    .lean(indic_options.auto_lean),
+            ),
             _ => {
                 return Err(Error::Config(
                     "transcription needs a Whisper model and/or the IndicConformer directory"

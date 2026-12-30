@@ -280,8 +280,26 @@ fn info(app: &App) -> Reply {
             "outputs": devices("output"),
             "defaults": Config::default(),
             "transcription_defaults": sonicdiar::Transcription::default(),
+            "lm_languages": lm_languages(&app.models),
+            // Whisper can run on the graphics card only in a build with the `vulkan` feature.
+            "gpu_build": cfg!(feature = "vulkan"),
         }),
     )
+}
+
+/// The Indian languages whose language model `<models>/lm/<code>.bin` is there (the SDK uses
+/// that directory by default).
+fn lm_languages(models: &std::path::Path) -> Vec<String> {
+    let mut codes: Vec<String> = std::fs::read_dir(models.join("lm"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|x| x == "bin"))
+        .filter_map(|path| Some(path.file_stem()?.to_str()?.to_string()))
+        .collect();
+    codes.sort();
+    codes
 }
 
 fn query_u64(query: &str, key: &str) -> Option<u64> {

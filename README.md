@@ -240,7 +240,7 @@ Requires Rust 1.94 (pinned in `rust-toolchain.toml`).
 On Windows, building with Whisper (whisper.cpp) also needs:
 - CMake (Visual Studio's bundled copy works);
 - libclang, with `LIBCLANG_PATH` set to its folder;
-- the release-flag fix in `tools/dev/env-windows.sh`, which you source in Git Bash before building.
+- the release-flag fix in `tools/dev/env-windows.sh`, which you source in Git Bash before building (in PowerShell: `. tools\dev\env-windows.ps1`, which also selects the MSVC toolchain when rustup's default is GNU).
 
 GPU builds also need the Vulkan SDK (`VULKAN_SDK`), and are built with `--features vulkan`.
 

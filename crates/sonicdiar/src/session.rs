@@ -9,7 +9,7 @@ use sd_core::Source;
 use sd_engine::{AsrSetup, Recorder, RecorderConfig};
 use serde::Serialize;
 
-use crate::config::Config;
+use crate::config::{Config, Transcription};
 use crate::engines::{Engines, IndicOptions, WhisperOptions};
 use crate::events::{self, Event, SourceHealth};
 use crate::{Error, Result};
@@ -30,6 +30,8 @@ pub struct Session {
 #[derive(Clone)]
 pub struct Events {
     rx: crossbeam_channel::Receiver<sd_engine::RecorderEvent>,
+    /// Events the session itself raised while starting (warnings); delivered first.
+    notices: crossbeam_channel::Receiver<Event>,
     levels: bool,
     health: bool,
 }
@@ -38,6 +40,9 @@ impl Events {
     /// The next event, waiting up to `timeout`; `None` if none arrived in time. Once the
     /// session has stopped and every event was read, `None` at once.
     pub fn next(&self, timeout: Duration) -> Option<Event> {
+        if let Ok(e) = self.notices.try_recv() {
+            return Some(e);
+        }
         let deadline = Instant::now() + timeout;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -91,7 +96,144 @@ fn default_journal_dir() -> PathBuf {
     std::env::temp_dir().join(format!("sonicdiar-{}-{stamp}", std::process::id()))
 }
 
-fn asr_setup(cfg: &Config) -> Result<Option<AsrSetup>> {
+/// `mixed_speech: "native"`: added to the evidence for an Indian language. With it, every
+/// Gujarati and Hindi sentence of three recorded test sessions was kept (14 of 14) and every
+/// English one (8 of 8); on FLEURS it costs about 1 short English sentence in 20
+/// (docs/language-identification.md).
+const NATIVE_LEAN: f32 = 0.75;
+
+/// Which engines a session loads and which languages it may transcribe, decided from the
+/// configuration and from whether IndicConformer is installed. No model is opened here.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct AsrPlan {
+    pub language: sd_asr::LanguageChoice,
+    /// The languages Auto is narrowed to; empty: every language the loaded engines support.
+    pub wanted: Vec<sd_asr::Language>,
+    pub whisper: bool,
+    pub indic: bool,
+    /// Auto with both engines: how far the choice between an Indian language and another
+    /// leans towards the Indian one (`sd_asr::router::GroupRule`).
+    pub lean: f32,
+    /// Problems worth telling the application about once the session runs.
+    pub warnings: Vec<String>,
+}
+
+pub(crate) fn asr_plan(t: &Transcription, indic_installed: bool) -> Result<AsrPlan> {
+    use sd_asr::{Language, LanguageChoice};
+    let language: LanguageChoice = t
+        .language
+        .parse()
+        .map_err(|e| Error::Config(format!("language: {e}")))?;
+    let mut wanted: Vec<Language> = Vec::new();
+    for name in &t.languages {
+        let l: Language = name
+            .parse()
+            .map_err(|e| Error::Config(format!("languages: {e}")))?;
+        if !wanted.contains(&l) {
+            wanted.push(l);
+        }
+    }
+    if matches!(language, LanguageChoice::Fixed(_)) {
+        wanted.clear(); // a fixed language leaves Auto nothing to choose
+    }
+    let native = match t.mixed_speech.as_str() {
+        "auto" => false,
+        "native" => true,
+        other => {
+            return Err(Error::Config(format!(
+                "mixed_speech must be \"auto\" or \"native\", not {other:?}"
+            )));
+        }
+    };
+    let mut warnings = Vec::new();
+    // The languages this session was asked for by name (none: Auto over everything).
+    let named: Vec<Language> = match language {
+        LanguageChoice::Fixed(l) => vec![l],
+        LanguageChoice::Auto => wanted.clone(),
+    };
+    // Each engine is loaded only if a language of this session can reach it: IndicConformer
+    // takes about 2.4 GB of memory, which an English-only session should not pay for.
+    let indic = t.indic.unwrap_or(indic_installed)
+        && (named.is_empty() || named.iter().any(|l| l.indic_code().is_some()));
+    let by_indic = |l: &Language| indic && l.indic_code().is_some();
+    // Whisper is loaded only if a language needs it: IndicConformer, when on, takes every
+    // Indian language, so a session of Indian languages alone runs without Whisper.
+    let needs_whisper = named.is_empty() || named.iter().any(|l| !by_indic(l));
+    let whisper = t.whisper_model.is_some() && needs_whisper;
+    if !whisper && !indic {
+        return Err(Error::Config(
+            "transcription needs a Whisper model, or IndicConformer (fetch the model group \"indic\")"
+                .into(),
+        ));
+    }
+    for l in &named {
+        if by_indic(l) {
+            continue;
+        }
+        if l.whisper_code().is_none() {
+            return Err(Error::Config(format!(
+                "{l} needs IndicConformer; fetch the model group \"indic\""
+            )));
+        }
+        if !whisper {
+            return Err(Error::Config(format!("{l} needs a Whisper model")));
+        }
+    }
+    // Mixed speech kept as spoken: a sentence that could be Indian or not is written in the
+    // Indian language. Whisper, told a sentence of Hindi is English, writes it in English.
+    let any =
+        |indian: bool| named.is_empty() || named.iter().any(|l| l.indic_code().is_some() == indian);
+    let lean = if !native || language != LanguageChoice::Auto {
+        0.0
+    } else if !(indic && any(true)) {
+        warnings.push(
+            "mixed_speech \"native\" has no effect: it needs IndicConformer and an Indian \
+             language among the session's languages"
+                .into(),
+        );
+        0.0
+    } else if whisper && any(false) {
+        NATIVE_LEAN
+    } else {
+        0.0 // only Indian languages can be chosen: nothing to lean between
+    };
+    let on_whisper: Vec<String> = named
+        .iter()
+        .filter(|l| !by_indic(l) && l.indic_code().is_some())
+        .map(|l| l.to_string())
+        .collect();
+    if !on_whisper.is_empty() {
+        warnings.push(format!(
+            "IndicConformer is {}: Whisper transcribes {} and makes several times more errors \
+             (fetch the model group \"indic\")",
+            if t.indic == Some(false) {
+                "switched off"
+            } else {
+                "not installed"
+            },
+            on_whisper.join(", ")
+        ));
+    }
+    Ok(AsrPlan {
+        language,
+        wanted,
+        whisper,
+        indic,
+        lean,
+        warnings,
+    })
+}
+
+/// The language-model directory: the configured one, or `<models_dir>/lm` when it exists.
+fn indic_lm_dir(cfg: &Config, t: &Transcription) -> Option<PathBuf> {
+    match &t.indic_lm {
+        Some(p) if p.as_os_str() == "none" => None,
+        Some(p) => Some(cfg.model_path(p)),
+        None => Some(cfg.models_dir.join("lm")).filter(|d| d.is_dir()),
+    }
+}
+
+fn asr_setup(cfg: &Config) -> Result<Option<(AsrSetup, Vec<String>)>> {
     let Some(t) = &cfg.transcription else {
         return Ok(None);
     };
@@ -100,8 +242,13 @@ fn asr_setup(cfg: &Config) -> Result<Option<AsrSetup>> {
             "transcription needs processing (voice activity detection)".into(),
         ));
     }
-    let whisper = t.whisper_model.as_ref().map(|p| cfg.model_path(p));
-    let indic = t
+    let plan = asr_plan(t, crate::models::indic_installed(&cfg.models_dir))?;
+    let whisper = t
+        .whisper_model
+        .as_ref()
+        .filter(|_| plan.whisper)
+        .map(|p| cfg.model_path(p));
+    let indic = plan
         .indic
         .then(|| cfg.models_dir.join("indicconformer").join("assets"));
     for p in whisper.iter().chain(indic.iter()) {
@@ -113,8 +260,9 @@ fn asr_setup(cfg: &Config) -> Result<Option<AsrSetup>> {
         }
     }
     let options = IndicOptions {
-        lm: t.indic_lm.as_ref().map(|p| cfg.model_path(p)),
+        lm: indic_lm_dir(cfg, t),
         numbers_as_digits: t.numbers_as_digits,
+        auto_lean: plan.lean,
         ..Default::default()
     };
     let engines = Engines::load(
@@ -128,10 +276,10 @@ fn asr_setup(cfg: &Config) -> Result<Option<AsrSetup>> {
         },
         t.threads,
     )?;
-    let language = t
-        .language
-        .parse()
-        .map_err(|e| Error::Config(format!("language: {e}")))?;
+    let mut allowed = engines.supported.clone();
+    if !plan.wanted.is_empty() {
+        allowed.retain(|l| plan.wanted.contains(l));
+    }
     let speakers = match &cfg.diarization {
         None => None,
         Some(d) => {
@@ -157,17 +305,18 @@ fn asr_setup(cfg: &Config) -> Result<Option<AsrSetup>> {
             )
         }
     };
-    Ok(Some(AsrSetup {
+    let setup = AsrSetup {
         config: sd_asr::runner::AsrConfig {
-            language,
-            allowed: engines.supported.clone(),
+            language: plan.language,
+            allowed,
             partials: t.partials,
             ..Default::default()
         },
         router: engines.router,
         detector: Some(engines.detector),
         speakers,
-    }))
+    };
+    Ok(Some((setup, plan.warnings)))
 }
 
 impl Session {
@@ -221,11 +370,18 @@ impl Session {
                 ..Default::default()
             });
         }
-        rc.asr = asr_setup(&cfg)?;
+        let (notices_tx, notices) = crossbeam_channel::unbounded();
+        if let Some((setup, warnings)) = asr_setup(&cfg)? {
+            rc.asr = Some(setup);
+            for message in warnings {
+                let _ = notices_tx.send(Event::Warning { message });
+            }
+        }
         let recorder = Recorder::start(rc).map_err(|e| Error::Engine(e.to_string()))?;
         Ok(Self {
             events: Events {
                 rx: recorder.events().clone(),
+                notices,
                 levels: cfg.levels,
                 health: cfg.health,
             },
@@ -312,5 +468,181 @@ impl Session {
             journal_errors: s.health.journal_errors,
             complete,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sd_asr::{Language, LanguageChoice};
+
+    fn t(json: &str) -> Transcription {
+        Config::from_json(&format!(r#"{{"transcription": {json}}}"#))
+            .unwrap()
+            .transcription
+            .unwrap()
+    }
+
+    #[test]
+    fn indic_is_used_when_installed_unless_switched_off() {
+        let plan = asr_plan(&t("{}"), true).unwrap();
+        assert!(
+            plan.indic && plan.whisper,
+            "Auto over every language needs both"
+        );
+        assert_eq!(plan.language, LanguageChoice::Auto);
+        assert!(plan.wanted.is_empty() && plan.warnings.is_empty());
+
+        let plan = asr_plan(&t("{}"), false).unwrap();
+        assert!(!plan.indic && plan.whisper);
+        assert!(
+            plan.warnings.is_empty(),
+            "nobody asked for an Indian language"
+        );
+
+        let plan = asr_plan(&t(r#"{"indic": false}"#), true).unwrap();
+        assert!(!plan.indic);
+        let plan = asr_plan(&t(r#"{"indic": true}"#), false).unwrap();
+        assert!(
+            plan.indic,
+            "asked for explicitly: a missing model is an error at load"
+        );
+    }
+
+    #[test]
+    fn indian_languages_alone_run_without_whisper() {
+        let plan = asr_plan(&t(r#"{"languages": ["hi", "Gujarati", "hi"]}"#), true).unwrap();
+        assert_eq!(plan.wanted, [Language::Hindi, Language::Gujarati]);
+        assert!(plan.indic && !plan.whisper);
+
+        let plan = asr_plan(&t(r#"{"language": "ta"}"#), true).unwrap();
+        assert!(plan.indic && !plan.whisper);
+
+        let plan = asr_plan(&t(r#"{"languages": ["hi", "en"]}"#), true).unwrap();
+        assert!(plan.indic && plan.whisper, "English needs Whisper");
+
+        // A fixed language leaves Auto nothing to choose from.
+        let plan = asr_plan(&t(r#"{"language": "en", "languages": ["hi"]}"#), true).unwrap();
+        assert!(plan.wanted.is_empty() && plan.whisper);
+        assert!(!plan.indic, "English alone never reaches IndicConformer");
+
+        let plan = asr_plan(&t(r#"{"languages": ["en", "fr"], "indic": true}"#), true).unwrap();
+        assert!(plan.whisper && !plan.indic && plan.warnings.is_empty());
+    }
+
+    #[test]
+    fn indian_languages_on_whisper_are_reported() {
+        let plan = asr_plan(&t(r#"{"languages": ["hi", "en"]}"#), false).unwrap();
+        assert!(!plan.indic && plan.whisper);
+        let w = plan.warnings.join(" ");
+        assert!(w.contains("not installed") && w.contains("Hindi"), "{w}");
+        assert!(!w.contains("English"), "{w}");
+
+        let plan = asr_plan(&t(r#"{"language": "gu", "indic": false}"#), true).unwrap();
+        assert!(plan.warnings[0].contains("switched off"));
+    }
+
+    #[test]
+    fn mixed_speech_kept_as_spoken_leans_towards_the_indian_language() {
+        // A Hindi and English meeting: both engines, and by default no lean.
+        let plan = asr_plan(&t(r#"{"languages": ["hi", "en"]}"#), true).unwrap();
+        assert_eq!(plan.wanted, [Language::Hindi, Language::English]);
+        assert!(plan.whisper && plan.indic);
+        assert_eq!(plan.lean, 0.0);
+
+        // Kept as spoken: the same languages and engines, so an English sentence is still
+        // written in English, and a sentence that could be either goes to Hindi.
+        let plan = asr_plan(
+            &t(r#"{"languages": ["hi", "en"], "mixed_speech": "native"}"#),
+            true,
+        )
+        .unwrap();
+        assert_eq!(plan.wanted, [Language::Hindi, Language::English]);
+        assert!(plan.whisper && plan.indic && plan.warnings.is_empty());
+        assert!(plan.lean > 0.0);
+
+        // No languages named: every language stays available.
+        let plan = asr_plan(&t(r#"{"mixed_speech": "native"}"#), true).unwrap();
+        assert!(plan.wanted.is_empty() && plan.whisper && plan.indic);
+        assert!(plan.lean > 0.0);
+
+        // Only Indian languages: nothing to lean between, and nothing to report.
+        let plan = asr_plan(
+            &t(r#"{"languages": ["hi", "gu"], "mixed_speech": "native"}"#),
+            true,
+        )
+        .unwrap();
+        assert!(!plan.whisper && plan.indic && plan.warnings.is_empty());
+        assert_eq!(plan.lean, 0.0);
+
+        // A fixed language is not Auto's business.
+        let plan = asr_plan(&t(r#"{"language": "en", "mixed_speech": "native"}"#), true).unwrap();
+        assert!(plan.whisper && !plan.indic && plan.warnings.is_empty());
+        assert_eq!(plan.lean, 0.0);
+    }
+
+    #[test]
+    fn mixed_speech_native_without_its_engine_is_reported_and_changes_nothing() {
+        let plan = asr_plan(
+            &t(r#"{"languages": ["hi", "en"], "mixed_speech": "native"}"#),
+            false,
+        )
+        .unwrap();
+        assert_eq!(plan.wanted, [Language::Hindi, Language::English]);
+        assert!(plan.whisper && !plan.indic);
+        assert_eq!(plan.lean, 0.0);
+        assert!(
+            plan.warnings.iter().any(|w| w.contains("no effect")),
+            "{:?}",
+            plan.warnings
+        );
+
+        // English and French: there is no Indian language to keep.
+        let plan = asr_plan(
+            &t(r#"{"languages": ["en", "fr"], "mixed_speech": "native"}"#),
+            true,
+        )
+        .unwrap();
+        assert_eq!(plan.wanted, [Language::English, Language::French]);
+        assert!(plan.warnings.iter().any(|w| w.contains("no effect")));
+
+        match asr_plan(&t(r#"{"mixed_speech": "hindi"}"#), true) {
+            Err(Error::Config(m)) => assert!(m.contains("mixed_speech"), "{m}"),
+            other => panic!("expected a configuration error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_language_without_an_engine_is_an_error_at_start() {
+        let message = |json: &str, installed: bool| match asr_plan(&t(json), installed) {
+            Err(Error::Config(m)) => m,
+            other => panic!("expected a configuration error, got {other:?}"),
+        };
+        // Whisper has no Odia.
+        assert!(message(r#"{"language": "or"}"#, false).contains("IndicConformer"));
+        assert!(message(r#"{"languages": ["en", "or"]}"#, false).contains("Odia"));
+        // No Whisper model: English has no engine, and with nothing installed nothing does.
+        assert!(message(r#"{"whisper_model": null, "language": "en"}"#, true).contains("Whisper"));
+        assert!(message(r#"{"whisper_model": null}"#, false).contains("IndicConformer"));
+        assert!(message(r#"{"languages": ["klingon"]}"#, true).contains("languages"));
+    }
+
+    #[test]
+    fn the_language_models_are_found_next_to_the_models() {
+        let dir = std::env::temp_dir().join(format!("sd-lm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cfg = Config {
+            models_dir: dir.clone(),
+            ..Default::default()
+        };
+        assert_eq!(indic_lm_dir(&cfg, &t("{}")), None, "no lm directory yet");
+        std::fs::create_dir_all(dir.join("lm")).unwrap();
+        assert_eq!(indic_lm_dir(&cfg, &t("{}")), Some(dir.join("lm")));
+        assert_eq!(indic_lm_dir(&cfg, &t(r#"{"indic_lm": "none"}"#)), None);
+        assert_eq!(
+            indic_lm_dir(&cfg, &t(r#"{"indic_lm": "other"}"#)),
+            Some(dir.join("other"))
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

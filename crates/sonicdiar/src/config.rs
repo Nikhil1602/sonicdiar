@@ -63,12 +63,32 @@ pub struct Transcription {
     /// `"auto"` or a language: `en`, `zh`, `es`, `fr`, `bn`, `gu`, `hi`, `kn`, `ml`, `mr`, `pa`,
     /// `ta`, `te`, `or`, `ur` (or the language's English name).
     pub language: String,
-    /// Whisper ggml model file. `None`: Whisper off (then `indic` must be on).
+    /// The languages Auto chooses from (codes or English names), for example `["hi", "en"]`.
+    /// Empty (the default): every language the loaded engines support. Naming the meeting's
+    /// languages makes Auto more reliable on short and mixed speech, and saves work: when
+    /// IndicConformer covers all of them, Whisper is neither loaded nor run. Ignored when
+    /// `language` is a fixed language.
+    pub languages: Vec<String>,
+    /// What Auto does with speech that mixes an Indian language with English (Hindi with
+    /// English words, say):
+    /// * `"auto"` (the default): each sentence is written in the language the two engines
+    ///   find it to be in. A sentence with many English words can still be taken for English,
+    ///   and Whisper then writes all of it in English.
+    /// * `"native"`: a sentence that could be either is written in the Indian language, word
+    ///   for word (English words in its script). Sentences that are clearly in English or
+    ///   another Whisper language are still written in that language. Needs IndicConformer.
+    pub mixed_speech: String,
+    /// Whisper ggml model file. `None`: Whisper off (then IndicConformer must be on). It is
+    /// loaded only if a language of this session needs it.
     pub whisper_model: Option<PathBuf>,
     /// IndicConformer for the Indian languages, from `<models_dir>/indicconformer/assets`
-    /// (fetch group `indic`).
-    pub indic: bool,
-    /// Directory of IndicConformer word language models (optional, improves accuracy).
+    /// (fetch group `indic`). `None` (JSON `null` or absent, the default): on when it is
+    /// installed. Whisper makes several times more errors on these languages, so `false`
+    /// is for testing only.
+    pub indic: Option<bool>,
+    /// Directory of IndicConformer word language models `<code>.bin`, which lower its error
+    /// rate. `None` (the default): `<models_dir>/lm` when that directory exists. `"none"`:
+    /// no language model.
     pub indic_lm: Option<PathBuf>,
     /// Emit partial results while someone is speaking.
     pub partials: bool,
@@ -85,8 +105,10 @@ impl Default for Transcription {
     fn default() -> Self {
         Self {
             language: "auto".into(),
+            languages: Vec::new(),
+            mixed_speech: "auto".into(),
             whisper_model: Some(PathBuf::from("ggml-large-v3-turbo-q5_0.bin")),
-            indic: false,
+            indic: None,
             indic_lm: None,
             partials: true,
             numbers_as_digits: true,
@@ -145,5 +167,20 @@ mod tests {
         assert_eq!(t.language, "hi");
         assert!(t.whisper_model.is_some());
         assert!(Config::from_json(r#"{"sytem": "none"}"#).is_err());
+    }
+
+    #[test]
+    fn indic_is_on_off_or_decided_by_what_is_installed() {
+        let t = |json: &str| Config::from_json(json).unwrap().transcription.unwrap();
+        assert_eq!(t(r#"{"transcription": {}}"#).indic, None);
+        assert_eq!(t(r#"{"transcription": {"indic": null}}"#).indic, None);
+        // Configurations written for the first version keep their meaning.
+        assert_eq!(t(r#"{"transcription": {"indic": true}}"#).indic, Some(true));
+        assert_eq!(
+            t(r#"{"transcription": {"indic": false}}"#).indic,
+            Some(false)
+        );
+        let narrowed = t(r#"{"transcription": {"languages": ["hi", "English"]}}"#);
+        assert_eq!(narrowed.languages, ["hi", "English"]);
     }
 }

@@ -206,6 +206,27 @@ pub fn list(dir: &Path) -> Vec<ModelInfo> {
     out
 }
 
+/// Whether IndicConformer is installed in `dir`: every file of its bundle is there with the
+/// right size. Nothing is hashed, so this is cheap enough for every session start; [`verify`]
+/// checks the contents.
+pub fn indic_installed(dir: &Path) -> bool {
+    manifest()
+        .bundles
+        .iter()
+        .filter(|b| b.group == "indic")
+        .any(|b| {
+            b.lock().is_ok_and(|lock| {
+                let bdir = dir.join(&b.dir);
+                !lock.files.is_empty()
+                    && lock.files.iter().all(|f| {
+                        bdir.join(&f.file)
+                            .metadata()
+                            .is_ok_and(|m| m.len() == f.size)
+                    })
+            })
+        })
+}
+
 /// Downloads the missing or mismatching files of `group` (or only `only`, an id), and this
 /// platform's ONNX Runtime library, into `dir`. Every file is checked against the manifest.
 pub fn fetch(
@@ -488,6 +509,32 @@ mod tests {
         ) {
             assert!(Runtime::for_this_host(&m.runtimes).is_some());
         }
+    }
+
+    #[test]
+    fn indic_is_installed_only_when_every_file_has_its_size() {
+        let dir = std::env::temp_dir().join(format!("sd-indic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!indic_installed(&dir));
+        let m = manifest();
+        let b = m.bundles.iter().find(|b| b.group == "indic").unwrap();
+        let lock = b.lock().unwrap();
+        let bdir = dir.join(&b.dir);
+        // Sparse files of the right sizes stand in for the 2.5 GB of model files.
+        for (i, f) in lock.files.iter().enumerate() {
+            let path = bdir.join(&f.file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let len = if i == 0 { f.size + 1 } else { f.size };
+            std::fs::File::create(&path).unwrap().set_len(len).unwrap();
+        }
+        assert!(!indic_installed(&dir), "one file has the wrong size");
+        let first = bdir.join(&lock.files[0].file);
+        std::fs::File::create(&first)
+            .unwrap()
+            .set_len(lock.files[0].size)
+            .unwrap();
+        assert!(indic_installed(&dir));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
