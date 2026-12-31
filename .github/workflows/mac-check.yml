@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   kit:
-    runs-on: macos-14
+    runs-on: macos-15 # the oldest macOS image GitHub offers
     env:
       # Runs on macOS 12+ (system audio itself needs 14.2); applies to rustc and CMake.
       MACOSX_DEPLOYMENT_TARGET: "12.0"

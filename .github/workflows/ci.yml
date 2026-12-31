@@ -135,7 +135,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-14, macos-15]
+        # macos-14 ran here too, until GitHub withdrew that image: a job that names it is
+        # cancelled at once ("configuration not supported").
+        os: [macos-15]
     steps:
       - uses: actions/checkout@v4
       - run: rustup show active-toolchain
