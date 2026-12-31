@@ -69,7 +69,7 @@ Every number here was measured, and each report describes the method and what is
 | Word error rate, English, Spanish, French | 4.5%, 3.2% and 6.0% on the FLEURS test set; Chinese 8.2% per character | [M3](docs/m3-report.md) |
 | Word error rate, Indian languages | 15.4% as the mean of 11 languages on the FLEURS test set; lowest Hindi at 6.8%, highest Tamil at 27.1%. Character error 4.6% | [Error rate](docs/error-rate.md) |
 | Language detection | Right on 99.7% of whole clips (about 13 s). For single sentences of 2 s: 92% in the Indian languages and 100% in the others | [Language identification](docs/language-identification.md) |
-| English words in English letters | In 200 written sentences each of the 11 Indian languages, 1,756 of 42,574 words were changed: no native word among them, and 26 given the wrong English word, most of them names. Of the words nobody reviewed, about 1 changed word in 25 is wrong | [English words](docs/english-words.md) |
+| English words in English letters | In 200 written sentences each of the 11 Indian languages, 1,737 of 42,574 words were changed: no native word among them, and 7 given the wrong English word. A word that reads as one of 6,209 English names is left as it is. Of the words nobody reviewed, about 1 changed word in 40 is wrong | [English words](docs/english-words.md) |
 | Names and terms | With a session's rare words listed (`custom_words`), 82% of the words outside the word model were written right on the FLEURS test set, against 51% without a list; the mean word error of the 11 Indian languages was then 12.9% | [Names and terms](docs/custom-words.md) |
 | IndicConformer in less memory | The compact copy of the model (8-bit weights, `indic_compact`) takes 0.9 GB of memory where the published model takes 2.6 GB, and 0.051 s of computing per second of speech where it takes 0.072 s. Its mean word error on the FLEURS test set is 15.4%, the same as the published model's | [Compact model](docs/compact-model.md) |
 | Speaker labels, offline | 15–16% diarization error on AMI meetings, against 40.5% for a plain baseline | [M4](docs/m4-report.md) |
@@ -135,12 +135,22 @@ Sources: [M2](docs/m2-report.md), [M3](docs/m3-report.md), [M4](docs/m4-report.m
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/english-words-dark.png">
-    <img src="docs/images/english-words-light.png" width="880" alt="Share of the words of written sentences that are recognised as English and written in English letters, by language, on 200 FLEURS reference sentences each: Tamil 2.1%, Bengali 3.1%, Urdu 3.2%, Punjabi 3.3%, Marathi 3.6%, Hindi 4.1%, Kannada 4.1%, Odia 4.2%, Gujarati 5.2%, Malayalam 6.5%, Telugu 7.1%. 1,756 of 42,574 words changed; none was a native word and 26 were given the wrong English word.">
+    <img src="docs/images/english-words-light.png" width="880" alt="Share of the words of written sentences that are recognised as English and written in English letters, by language, on 200 FLEURS reference sentences each: Tamil 2.1%, Bengali 3.1%, Urdu 3.2%, Punjabi 3.2%, Marathi 3.6%, Odia 4.0%, Hindi 4.1%, Kannada 4.1%, Gujarati 5.1%, Malayalam 6.4%, Telugu 7.1%. 1,737 of 42,574 words changed; none was a native word and 7 were given the wrong English word.">
   </picture>
 </p>
 
 - **English words can be written in English letters.** With `english_as_english`, about 4 in 100 words of written text come out in English letters, from 2 in Tamil to 7 in Telugu. Tamil is low on purpose: one Tamil letter stands for several sounds, so short words are left alone.
-- **It leaves native words alone.** In 2,200 written sentences no native word was changed. 26 of the 1,756 changed words were given the wrong English word, most of them names: Texas was written "taxes".
+- **It leaves native words alone.** In 2,200 written sentences no native word was changed, and 7 of the 1,737 changed words were given the wrong English word.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/names-dark.png">
+    <img src="docs/images/names-light.png" width="880" alt="What 220 words are that are left as they are because they read as an English name, 20 drawn at random in each of the 11 Indian languages: a name or a native word 76.4%, either a name or an English word 18.6%, an everyday English word 5.0%.">
+  </picture>
+</p>
+
+- **It leaves English names alone.** A word that reads as one of 6,209 English names stays in its own letters: "टेक्सास" is not written "taxes", nor "बंगलौर" "bungler". Of 220 such words drawn at random, 168 are names or native words, 41 could be a name or an English word (Lord's and "lords", Rhodes and "roads"), and 11 are everyday English words that go unwritten.
+- **Names outside the English dictionary are not known.** A name the table does not hold can still come out as an English word that sounds like it, in small letters.
 - **Words nobody reviewed are wrong more often.** Each language has a reviewed list of its most frequent words of this kind. Beyond that list, about 1 changed word in 25 is wrong.
 
 Details are in the [M3 report](docs/m3-report.md), the [error-rate report](docs/error-rate.md), [Names and terms for a session](docs/custom-words.md) and [English words in English letters](docs/english-words.md).
@@ -312,7 +322,7 @@ docs/               architecture proposal, roadmap, milestone reports
 - **Auto is the default.** The two engines decide together whether a sentence is in an Indian language. IndicConformer then picks which one, and Whisper picks among the others. A per-meeting language memory steadies the choice, and naming the meeting's languages (`languages`) narrows it.
 - **Mixed speech can lean towards the Indian language.** With `mixed_speech: "native"`, a sentence that could be either is written in the Indian language; clearly English sentences stay English.
 - **Urdu speech in Auto is written in Hindi script.** Choose Urdu to get Urdu script.
-- **English words inside Indian-language speech can be written in English.** With `english_as_english: true`, "बेसिकली ये एक ऐसी चीज है" becomes "basically ये एक ऐसी चीज है", in all 11 Indian languages. A word that could be either stays as it is, and an ending written onto the word stays in its own letters ("ಬ್ಯಾಂಕಿಗೆ" becomes "bankಗೆ"). Names are not recognised, so a name that sounds like an English word can come out as that word. Without the setting, English words are written in the language's script.
+- **English words inside Indian-language speech can be written in English.** With `english_as_english: true`, "बेसिकली ये एक ऐसी चीज है" becomes "basically ये एक ऐसी चीज है", in all 11 Indian languages. A word that could be either stays as it is, and an ending written onto the word stays in its own letters ("ಬ್ಯಾಂಕಿಗೆ" becomes "bankಗೆ"). A word that reads as an English name ("टेक्सास", "गॉर्डन") is left as it is; a name the English dictionary does not list can still come out as an English word that sounds like it. Without the setting, English words are written in the language's script.
 - **Names and terms can be listed for a session.** With `custom_words: ["નિખિલ", "क्वांटम"]`, IndicConformer writes the listed words more often, also with an ending ("રામ" covers "રામને"). Each word is listed in the script of the language it is spoken in. Whisper's languages are not affected.
 - **Spoken numbers become digits** in all 11 Indian languages.
 - **IndicConformer can run in a third of the memory.** With `indic_compact: true` it loads its compact copy, which has to be made once on the machine ([Models](#models)).

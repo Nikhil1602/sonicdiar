@@ -106,8 +106,9 @@ pub struct Transcription {
     /// "बेसिकली ये एक ऐसी चीज है" becomes "basically ये एक ऐसी चीज है". Off by default: every
     /// word is then written in the script of the sentence's language, as IndicConformer
     /// produces it. Words are recognised by sound against an English dictionary, with a
-    /// reviewed list of native words per language; a word that could be either stays as it
-    /// is (docs/english-words.md). Needs IndicConformer.
+    /// reviewed list of native words per language; a word that could be either, and a word
+    /// that reads as an English name ("टेक्सास"), stays as it is (docs/english-words.md).
+    /// Needs IndicConformer.
     pub english_as_english: bool,
     /// Names and terms this session expects (people, products, places), which IndicConformer
     /// then writes more often: `["નિખિલ", "क्वांटम"]`. Write each word in the script of the

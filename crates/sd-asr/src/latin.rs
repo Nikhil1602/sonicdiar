@@ -16,6 +16,8 @@
 //!   ([`limit`]). Words of one or two consonants are never matched by sound: "की" is not "key";
 //! * when two English words fit almost equally, one closer in sound and the other more common,
 //!   the word is left alone ([`MARGIN`]);
+//! * names ("Texas", "Gordon": `data/latin/names.tsv`) are found the same way and take part as
+//!   rivals, and a word that reads as a name is left as it is: "टेक्सास" is not "taxes";
 //! * each language has a reviewed list (`data/latin/<code>.tsv`) of native words and names
 //!   that sound like an English word ("बनाना", "परिवार") and are never changed, and of
 //!   spellings that are always written as one English word (short words such as "टाइम", and
@@ -37,6 +39,7 @@ use unicode_normalization::UnicodeNormalization;
 use crate::lang::Language;
 
 const ENGLISH: &str = include_str!("../data/latin/english.tsv");
+const NAMES: &str = include_str!("../data/latin/names.tsv");
 const HINDI: &str = include_str!("../data/latin/hi.tsv");
 const GUJARATI: &str = include_str!("../data/latin/gu.tsv");
 const MARATHI: &str = include_str!("../data/latin/mr.tsv");
@@ -435,9 +438,20 @@ struct EnglishWord {
     word: &'static str,
     rank: u32,
     derived: bool,
+    /// A name: found like any word, and the word that reads as one is left as it is.
+    name: bool,
 }
 
-/// The English words and their sound keys, indexed by consonants.
+/// A word read by sound.
+#[derive(Clone, Copy)]
+struct Hit {
+    word: &'static str,
+    rank: u32,
+    cost: Cost,
+    name: bool,
+}
+
+/// The English words and names and their sound keys, indexed by consonants.
 struct English {
     words: Vec<EnglishWord>,
     index: HashMap<Vec<u8>, Vec<(&'static str, u32)>>,
@@ -455,45 +469,65 @@ fn replaced(sk: &[u8], from: u8, to: u8) -> Vec<u8> {
 }
 
 impl English {
-    fn parse(table: &'static str) -> Self {
-        let mut words = Vec::new();
-        let mut index: HashMap<Vec<u8>, Vec<(&'static str, u32)>> = HashMap::new();
+    /// `table`: word, rank, 1 for a form with an ending, keys. `names`: name, rank, keys.
+    fn parse(table: &'static str, names: &'static str) -> Self {
+        let mut english = Self {
+            words: Vec::new(),
+            index: HashMap::new(),
+        };
         for line in table.lines() {
             let mut cols = line.split('\t');
-            let (Some(word), Some(rank), Some(derived), Some(keys)) =
+            if let (Some(word), Some(rank), Some(derived), Some(keys)) =
                 (cols.next(), cols.next(), cols.next(), cols.next())
-            else {
-                continue;
-            };
-            let Ok(rank) = rank.parse::<u32>() else {
-                continue;
-            };
-            let wi = words.len() as u32;
-            words.push(EnglishWord {
-                word,
-                rank,
-                derived: derived == "1",
-            });
-            for key in keys.split(',') {
-                let sk = replaced(&skeleton(key), b'Z', b'j');
-                if sk.contains(&b'z') {
-                    index
-                        .entry(replaced(&sk, b'z', b's'))
-                        .or_default()
-                        .push((key, wi));
-                }
-                index
-                    .entry(replaced(&sk, b'z', b'j'))
+            {
+                english.add(word, rank, derived == "1", false, keys);
+            }
+        }
+        for line in names.lines() {
+            let mut cols = line.split('\t');
+            if let (Some(word), Some(rank), Some(keys)) = (cols.next(), cols.next(), cols.next()) {
+                english.add(word, rank, false, true, keys);
+            }
+        }
+        english
+    }
+
+    fn add(
+        &mut self,
+        word: &'static str,
+        rank: &str,
+        derived: bool,
+        name: bool,
+        keys: &'static str,
+    ) {
+        let Ok(rank) = rank.parse::<u32>() else {
+            return;
+        };
+        let wi = self.words.len() as u32;
+        self.words.push(EnglishWord {
+            word,
+            rank,
+            derived,
+            name,
+        });
+        for key in keys.split(',') {
+            let sk = replaced(&skeleton(key), b'Z', b'j');
+            if sk.contains(&b'z') {
+                self.index
+                    .entry(replaced(&sk, b'z', b's'))
                     .or_default()
                     .push((key, wi));
             }
+            self.index
+                .entry(replaced(&sk, b'z', b'j'))
+                .or_default()
+                .push((key, wi));
         }
-        Self { words, index }
     }
 
     fn get() -> &'static English {
         static TABLE: OnceLock<English> = OnceLock::new();
-        TABLE.get_or_init(|| English::parse(ENGLISH))
+        TABLE.get_or_init(|| English::parse(ENGLISH, NAMES))
     }
 
     /// The English words within reach of this key (the limit plus [`SLACK`]), best first.
@@ -539,8 +573,9 @@ impl English {
         out
     }
 
-    /// The English word this key spells, or `None`: no word, or two that cannot be told apart.
-    fn best(&self, key: &str, language: Language) -> Option<&'static str> {
+    /// The English word or name this key spells, or `None`: no word, or two that cannot be told
+    /// apart.
+    fn best(&self, key: &str, language: Language) -> Option<Hit> {
         if skeleton(key).len() < 3 {
             return None;
         }
@@ -567,7 +602,13 @@ impl English {
                     return None;
                 }
             }
-            return Some(self.words[top.word as usize].word);
+            let w = &self.words[top.word as usize];
+            return Some(Hit {
+                word: w.word,
+                rank: w.rank,
+                cost: top.cost,
+                name: w.name,
+            });
         }
         None
     }
@@ -726,7 +767,10 @@ impl Lists {
 enum Whole {
     /// A native word: stays, and so does the word it is the stem of.
     Keep,
-    Write(&'static str),
+    /// An English word and its rank (0 for a word of the list).
+    Write(&'static str, u32),
+    /// A name and its rank: stays.
+    Name(u32),
     Unknown,
 }
 
@@ -736,15 +780,16 @@ fn whole(w: &str, language: Language, lists: &Lists) -> Whole {
         return Whole::Keep;
     }
     if let Some(e) = lists.fixed.get(w) {
-        return Whole::Write(e);
+        return Whole::Write(e, 0);
     }
     match indic_key(w, language).and_then(|key| English::get().best(&key, language)) {
-        Some(e) => Whole::Write(e),
+        Some(hit) if hit.name => Whole::Name(hit.rank),
+        Some(hit) => Whole::Write(hit.word, hit.rank),
         None => Whole::Unknown,
     }
 }
 
-/// Loads the word tables now (about 35 ms, once) instead of at the first word.
+/// Loads the word tables now (once) instead of at the first word.
 pub fn warm() {
     English::get();
     for l in SUPPORTED {
@@ -760,19 +805,24 @@ pub fn word(word: &str, language: Language) -> Option<String> {
     if let Some(rules) = more::rules(language) {
         return more::word(&w, language, rules, lists, more::marked(word, rules));
     }
-    match whole(&w, language, lists) {
+    let name = match whole(&w, language, lists) {
         Whole::Keep => return None,
-        Whole::Write(e) => return Some(e.to_string()),
-        Whole::Unknown => {}
-    }
+        Whole::Write(e, _) => return Some(e.to_string()),
+        Whole::Name(rank) => Some(rank),
+        Whole::Unknown => None,
+    };
+    // no word, or a name: the stem before an ending is written when it is the commoner word
+    // ("car-nī", of the car, is not "Carney")
     for end in lists.endings {
         let Some(stem) = w.strip_suffix(end).filter(|s| !s.is_empty()) else {
             continue;
         };
         match whole(stem, language, lists) {
-            Whole::Keep => return None,
-            Whole::Write(e) => return Some(format!("{e}{end}")),
-            Whole::Unknown => {}
+            Whole::Keep | Whole::Name(_) => return None,
+            Whole::Write(e, rank) if name.is_none_or(|n| rank < n) => {
+                return Some(format!("{e}{end}"));
+            }
+            _ => {}
         }
     }
     None
@@ -1060,6 +1110,62 @@ mod tests {
     }
 
     #[test]
+    fn a_word_that_reads_as_a_name_is_left() {
+        // the name fits better than the everyday word it was written as
+        for w in [
+            "टेक्सास",  // Texas, not "taxes"
+            "गॉर्डन",  // Gordon, not "garden"
+            "ब्रॉक",   // Brock, not "broke"
+            "क्लार्क",  // Clark, not "clerk"
+            "स्टालिन", // Stalin, not "stallion"
+            "बंगलौर",  // Bangalore, not "bungler"
+            "लिनक्स",  // Linux, not "lynx"
+            "हंगरी",   // Hungary, not "hungry"
+        ] {
+            assert_eq!(word(w, Hindi), None, "{w}");
+        }
+        // the everyday words are still written
+        assert_eq!(word("गार्डन", Hindi).as_deref(), Some("garden"));
+        assert_eq!(word("टैक्सेस", Hindi).as_deref(), Some("taxes"));
+        assert_eq!(word("क्लर्क", Hindi).as_deref(), Some("clerk"));
+        // a native word that the name stands in front of: "parijan" (kin) was "prison"
+        assert_eq!(word("परिजन", Marathi), None);
+        // names that are left out of the table, for the everyday word they sound like
+        assert_eq!(word("बर्गर", Hindi).as_deref(), Some("burger")); // not Berger
+        assert_eq!(word("क्रूज", Hindi).as_deref(), Some("cruise")); // not Cruz
+        assert_eq!(word("हार्मोन", Hindi).as_deref(), Some("hormone")); // not Harmon
+        assert_eq!(word("ఆక్సిడెంట్", Telugu).as_deref(), Some("accident"));
+        assert_eq!(word("ஆக்சிடென்ட்", Tamil).as_deref(), Some("accident"));
+        // the other scripts
+        assert_eq!(word("ಮೇಜರ್ಕನ್", Kannada), None); // Majorcan
+        assert_eq!(word("பிரான்சுக்கு", Tamil), None); // to France, not "branch"
+        assert_eq!(word("মেকং", Bengali), None); // Mekong, not "making"
+        assert_eq!(word("ਕੇਨਨ", Punjabi), None); // Canaan, not "canon"
+        assert_eq!(word("لندن", Urdu), None); // London
+    }
+
+    #[test]
+    fn a_name_with_an_ending_and_a_word_with_an_ending() {
+        // the stem is a name: the whole word stays
+        assert_eq!(word("ટેક્સાસમાં", Gujarati), None); // in Texas
+        assert_eq!(word("ક્લાર્કને", Gujarati), None); // to Clark
+        assert_eq!(word("ಜರ್ಮನಿಗೆ", Kannada), None); // to Germany
+        assert_eq!(word("ব্লেকের", Bengali), None); // Blake's
+        assert_eq!(word("പ്ലേറ്റോയുടെ", Malayalam), None); // Plato's
+        assert_eq!(word("ଏଡିସନର", Odia), None); // Edison's
+        // the whole word reads as a name, the stem is the commoner word
+        assert_eq!(word("કારની", Gujarati).as_deref(), Some("carની")); // not Carney
+        assert_eq!(word("રોડની", Gujarati).as_deref(), Some("roadની")); // not Rodney
+        assert_eq!(word("ઇન્ડિયાના", Gujarati).as_deref(), Some("Indiaના")); // not Indiana
+        assert_eq!(word("కార్లో", Telugu).as_deref(), Some("carలో")); // not Carlo
+        assert_eq!(word("ଫିଲ୍ମର", Odia).as_deref(), Some("filmର")); // not Fillmore
+        assert_eq!(word("ଟିମର", Odia).as_deref(), Some("teamର")); // not Timor
+        // a name in the way of a whole word gives the ending its turn: "to the plan"
+        assert_eq!(word("ప్లాన్\u{200c}కు", Telugu).as_deref(), Some("planకు")); // not "plank"
+        assert_eq!(rewrite("ટેક્સાસમાં મીટિંગ છે", Gujarati), "ટેક્સાસમાં meeting છે");
+    }
+
+    #[test]
     fn close_calls_are_left_alone_and_homophones_take_the_plain_word() {
         // "stock" (an old spelling) or "stack": neither is clearly nearer
         assert_eq!(word("स्टाक", Hindi), None);
@@ -1256,8 +1362,38 @@ mod tests {
     #[test]
     fn the_word_table_is_well_formed() {
         let en = English::get();
-        assert!(en.words.len() > 40_000, "{}", en.words.len());
-        assert_eq!(ENGLISH.lines().count(), en.words.len());
+        let names = en.words.iter().filter(|w| w.name).count();
+        assert!(en.words.len() - names > 40_000, "{}", en.words.len());
+        assert!(names > 6_000, "{names}");
+        assert_eq!(
+            ENGLISH.lines().count() + NAMES.lines().count(),
+            en.words.len()
+        );
+        let plain: HashSet<String> = en
+            .words
+            .iter()
+            .filter(|w| !w.name)
+            .map(|w| w.word.to_lowercase())
+            .collect();
+        for line in NAMES.lines() {
+            let cols: Vec<&str> = line.split('\t').collect();
+            assert_eq!(cols.len(), 3, "{line}");
+            // written with a capital, and no everyday word as well
+            assert!(
+                cols[0].starts_with(|c: char| c.is_ascii_uppercase()),
+                "{line}"
+            );
+            assert!(cols[0].chars().all(|c| c.is_ascii_alphabetic()), "{line}");
+            assert!(!plain.contains(&cols[0].to_lowercase()), "{line}");
+            assert!(cols[1].parse::<u32>().is_ok(), "{line}");
+            for k in cols[2].split(',') {
+                assert!(
+                    k.bytes()
+                        .all(|c| is_vowel(c) || b"kgcjTDQXnpfbmyrlvSshzZ".contains(&c)),
+                    "{line}"
+                );
+            }
+        }
         for line in ENGLISH.lines() {
             let cols: Vec<&str> = line.split('\t').collect();
             assert_eq!(cols.len(), 4, "{line}");

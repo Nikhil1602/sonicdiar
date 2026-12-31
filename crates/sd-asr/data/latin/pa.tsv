@@ -62,6 +62,7 @@
 ਵਾਟਸ
 ਵਾਰਸ
 ਵਿਅੰਗ
+ਵਿਸਟਰ
 ਵਿਸ਼ੇਸ
 ਸਟੇਟਸ
 ਸਪਰੇਜ਼
@@ -88,7 +89,9 @@
 ਐਲੀਮੈਂਟਰੀ	elementary
 ਓਪਨ	open
 ਓਪਰੇਸ਼ਨ	operation
+ਓਰਗਨ	organ
 ਓਲਡ	old
+ਔਰਗਨ	organ
 ਕਾਲਮ	column
 ਕਿਡ	kid
 ਕੂਲ	cool
@@ -101,6 +104,7 @@
 ਕੌਂਸਲਰ	councillor
 ਕੌਫ਼ੀ	coffee
 ਕੌਫੀ	coffee
+ਕੌੰਸਲਰ	councilor
 ਗਰਿੱਲ	grill
 ਗਰੀਸ	Greece
 ਗਲੇਨ	Glenn
@@ -130,14 +134,19 @@
 ਟਾਇਪ	type
 ਟਾਇਮ	time
 ਟਾਇਰ	tire
+ਟਾਈਗਰਜ਼	tigers
+ਟਾਈਗਰਸ	tigers
 ਟਾਉਨ	town
 ਟੀਮ	team
 ਟੂਡੇ	today
 ਟੂਲ	tool
 ਟੇਪ	tape
+ਟੈਕਸਜ਼	taxes
 ਟੈਕਸਸ	Texas
 ਟੋਨ	tone
 ਟੌਪ	top
+ਡਰਮ	drum
+ਡਰੱਮ	drum
 ਡਾਉਨ	down
 ਡੀਲ	deal
 ਡੇਟ	date
@@ -188,6 +197,7 @@
 ਫੋਨ	phone
 ਫੋਰਡ	Ford
 ਫ੍ਰੀ	free
+ਬਰੈਕਟ	bracket
 ਬਰੈੱਡ	bread
 ਬਲੂ	blue
 ਬਾਂਡ	bond
@@ -205,6 +215,7 @@
 ਬੌਡੀ	body
 ਬੌਸ	boss
 ਮਮੀ	mummy
+ਮਾਰਕਜ਼	marks
 ਮਾਰਚ	March
 ਮਾਰਟਿਨ	Martin
 ਮਿਸ	miss
@@ -213,6 +224,7 @@
 ਮੂਵ	move
 ਮੇਕ	make
 ਮੈਡਮ	madam
+ਮੈਡੀਸਿਨ	medicine
 ਮੈਨ	man
 ਮੈਪ	map
 ਮੋਡ	mode
@@ -362,6 +374,7 @@
 ਮਿਲੀਗ੍ਰਾਮ	milligram
 ਮਿਲੀਮੀਟਰ	millimeter
 ਮੀਟਰ	meter
+ਮੈਡੀਸਨ	medicine
 ਰਾਸ਼ਨ	ration
 ਰਿਟਾਇਰ	retire
 ਰਿਬਨ	ribbon
@@ -370,6 +383,7 @@
 ਰੋਬੋਟ	robot
 ਰੋਲਰ	roller
 ਲਵਲੀ	lovely
+ਲਾਂਡਰੀ	laundry
 ਲਿਨਨ	linen
 ਲੀਟਰ	liter
 ਲੂਪਸ	lupus
@@ -386,6 +400,7 @@
 ਸਕੈਨ	scan
 ਸਟੂਲ	stool
 ਸਟੈਕ	stack
+ਸਟੋਨ	stone
 ਸਟੋਵ	stove
 ਸਫਾਰੀ	safari
 ਸਮੋਕ	smoke

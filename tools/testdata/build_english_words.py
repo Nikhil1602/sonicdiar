@@ -1,5 +1,5 @@
-"""Builds crates/sd-asr/data/latin/english.tsv: the English words that sd_asr::latin can recognise
-when they are written in Devanagari or Gujarati letters.
+"""Builds crates/sd-asr/data/latin/english.tsv, the English words that sd_asr::latin can recognise when
+they are written in the letters of an Indian language, and names.tsv, the names it leaves as they are.
 
 One line per word: word, rank (1 = most frequent), 1 if it is a headword with an inflecting ending
 (plural, -ed, -ers, -est, -ions), and its sound keys in the alphabet of sd_asr::latin, written the
@@ -11,9 +11,14 @@ Sources (see crates/sd-asr/data/latin/README.md for the licences):
     package dictionary-en 4.0.0                                                     - which words, endings
   * IlyaSemenov/wikipedia-word-frequency, results/enwiki-2023-04-13.txt             - frequency rank
 
-usage: build_english_words.py <cmudict.dict> <index.dic> <index.aff> <enwiki counts> <out.tsv>
+names.tsv has one line per name: name, rank, sound keys. A name is a headword the dictionary writes with
+a capital ("Texas", "Gordon") that is no ordinary word as well ("Mark" is not in it, "mark" is a word).
+Its rank is the one it would have among the words, so that a word and a name are compared like two
+words. A word that reads as a name is left in its own letters: without the names, "टेक्सास" was "taxes".
+
+usage: build_english_words.py <cmudict.dict> <index.dic> <index.aff> <enwiki counts> <english.tsv> [<names.tsv>]
 """
-import re, sys, itertools
+import bisect, re, sys, itertools
 
 CONS = {'B': 'b', 'CH': 'c', 'D': 'D', 'DH': 'X', 'F': 'f', 'G': 'g', 'HH': 'h', 'JH': 'j', 'K': 'k', 'L': 'l', 'M': 'm',
         'N': 'n', 'P': 'p', 'R': 'r', 'S': 's', 'SH': 'S', 'T': 'T', 'TH': 'Q', 'V': 'v', 'W': 'v', 'Y': 'y', 'ZH': 'Z', 'Z': 'z'}
@@ -217,30 +222,76 @@ def pronunciations(path):
     return out
 
 
-def main(cmu, dic, aff, wiki, out):
+# Names the table leaves out. They are rare in India and are read like an everyday English word that is common
+# there ("burger", "accident", "miles"); with the name in the table that word would no longer be written.
+# "Puerto" is no name by itself, and the pronouncing dictionary reads it as "porter".
+# Names that are rare in India and read like an everyday word that is common there: with them in the
+# table "porter", "accident", "cruise", "burger" and "hormone" would be left in the language's letters
+# in some of the languages. The dictionary gives "Puerto" the sound of "porter".
+NOT_NAMES = set('Puerto Occident Cruz Berger Sargent Harmon Styx Lerner Lauder Mellon Myles Hades Czechs Kleenex Tran '
+                'Merritt Gaines Pauling'.split())
+
+
+def is_name(word):
+    """A dictionary entry written with a capital that is not an abbreviation read letter by letter ("NASA")."""
+    return word.isascii() and word.isalpha() and word[0].isupper() and not (word.isupper() and len(word) > 1)
+
+
+def name_rows(dic, forms, prons, count, common):
+    """The dictionary's names that are no ordinary word as well ("Texas", not "Mark"): (rank, name, keys).
+    The rank is the one the name would have among the words: 1 + the words that are more frequent."""
+    rows, seen = [], set()
+    for line in open(dic, encoding='utf-8').read().splitlines()[1:]:
+        name = line.partition('/')[0]
+        w = name.lower()
+        if (not is_name(name) or name in NOT_NAMES or w in forms or w in seen or w not in prons or w not in count
+                or not re.search('[aeiouy]', w)):
+            continue
+        seen.add(w)
+        ks = set()
+        for p in prons[w]:
+            # "Tues", "Ave", "Rev": an abbreviation read out in full has more sounds than letters (x and u are two)
+            if len(p) > 2 * len(w) or len(p) > len(w) + w.count('x') + w.count('u'): continue
+            for q in indian(w, p): ks |= keys(w, q)
+        ks = sorted(k for k in ks if consonants(k) >= 2)
+        if ks:
+            rank = 1 + bisect.bisect_left(common, -count[w])      # common: minus the count of each word, rising
+            rows.append((rank, name, ks))
+    rows.sort()
+    return rows
+
+
+def main(cmu, dic, aff, wiki, out, names_out=None):
     forms = expand(dic, aff)
     count = {}
     for line in open(wiki, encoding='utf-8'):
         w, c = line.split()
         count[w] = int(c)
+    prons = pronunciations(cmu)
     rows = []
-    for w, prons in pronunciations(cmu).items():
+    for w, ps in prons.items():
         if w not in forms or not re.search('[aeiouy]', w) or w not in count: continue
         ks = set()
-        for p in prons:
+        for p in ps:
             if len(p) > 2 * len(w): continue            # an abbreviation read out in full
             for q in indian(w, p): ks |= keys(w, q)
         ks |= set(EXTRA.get(w, ()))
         if ks: rows.append((count[w], w, forms[w], sorted(ks)))
     rows.sort(key=lambda r: (-r[0], r[1]))
     kept = 0
-    with open(out, 'w', encoding='utf-8') as f:
+    with open(out, 'w', encoding='utf-8', newline='\n') as f:
         for rank, (c, w, derived, ks) in enumerate(rows, 1):
             ks = [k for k in ks if consonants(k) >= 2]     # shorter words are never matched by sound
             if not ks: continue
             kept += 1
             f.write(f"{CAPITAL.get(w, w)}\t{rank}\t{derived}\t{','.join(ks)}\n")
     print(len(rows), 'words,', kept, 'written')
+    if names_out:
+        names = name_rows(dic, forms, prons, count, [-r[0] for r in rows])
+        with open(names_out, 'w', encoding='utf-8', newline='\n') as f:
+            for rank, name, ks in names:
+                f.write(f"{name}\t{rank}\t{','.join(ks)}\n")
+        print(len(names), 'names written')
 
 
 if __name__ == '__main__':

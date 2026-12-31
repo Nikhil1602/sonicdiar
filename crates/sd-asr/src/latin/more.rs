@@ -30,9 +30,9 @@
 use std::collections::HashMap;
 
 use super::{
-    ANUSVARA, Candidate, Cost, DERIVED, English, FULL, Lists, MARGIN, NUKTA, SLACK, TENTH, VIRAMA,
-    better, consonant, consonant_cost, drop_english, drop_indic, glide, is_vowel, joiner, order,
-    replaced, sub,
+    ANUSVARA, Candidate, Cost, DERIVED, English, FULL, Hit, Lists, MARGIN, NUKTA, SLACK, TENTH,
+    VIRAMA, better, consonant, consonant_cost, drop_english, drop_indic, glide, is_vowel, joiner,
+    order, replaced, sub,
 };
 use crate::lang::Language;
 
@@ -1340,12 +1340,14 @@ fn forms(sk: &[u8], rules: &Rules) -> Vec<Vec<u8>> {
     forms
 }
 
+/// `names` off: as if there were no table of names.
 fn candidates(
     english: &English,
     key: &str,
     glided: bool,
     language: Language,
     rules: &Rules,
+    names: bool,
 ) -> Vec<Candidate> {
     let sk = skeleton(key);
     let n = sk.len();
@@ -1357,6 +1359,9 @@ fn candidates(
     let mut look = |rows: Option<&Vec<(&'static str, u32)>>| {
         for &(ek, wi) in rows.into_iter().flatten() {
             let w = &english.words[wi as usize];
+            if w.name && !names {
+                continue;
+            }
             let Some(c) = cost(key, ek, language, w.derived, rules) else {
                 continue;
             };
@@ -1391,22 +1396,16 @@ fn candidates(
     out
 }
 
-/// A word read by sound.
-#[derive(Clone, Copy)]
-struct Hit {
-    word: &'static str,
-    rank: u32,
-    cost: Cost,
-}
-
-/// The English word this key spells, or `None`: no word, or two that cannot be told apart.
-/// With `caps` off, also a word that is too rare to be written.
+/// The English word or name this key spells, or `None`: no word, or two that cannot be told
+/// apart. With `caps` off, also a word that is too rare to be written; with `names` off, as if
+/// there were no table of names.
 fn best(
     english: &English,
     key: &str,
     language: Language,
     rules: &Rules,
     caps: bool,
+    names: bool,
 ) -> Option<Hit> {
     let n = skeleton(key).len();
     if n < 3 {
@@ -1417,7 +1416,7 @@ fn best(
         return None;
     }
     for (k, glided) in readings(key, language, rules) {
-        let found = candidates(english, &k, glided, language, rules);
+        let found = candidates(english, &k, glided, language, rules, names);
         let Some(top) = found.first() else {
             continue;
         };
@@ -1443,6 +1442,7 @@ fn best(
             word: w.word,
             rank: w.rank,
             cost: top.cost,
+            name: w.name,
         });
     }
     None
@@ -1455,15 +1455,16 @@ fn sound(w: &str, language: Language, rules: &Rules) -> Option<Hit> {
         language,
         rules,
         true,
+        true,
     )
 }
 
-/// Whether the word reads as an English word that is too rare to be written.
+/// Whether the word reads as an English word (no name) that is too rare to be written.
 fn rare(w: &str, language: Language, rules: &Rules) -> bool {
     key(w, language, rules).is_some_and(|k| {
         let english = English::get();
-        best(english, &k, language, rules, true).is_none()
-            && best(english, &k, language, rules, false).is_some()
+        best(english, &k, language, rules, true, false).is_none()
+            && best(english, &k, language, rules, false, false).is_some()
     })
 }
 
@@ -1472,6 +1473,8 @@ enum Stem {
     Keep,
     /// An English word and its rank (0 for a word of the list).
     Write(&'static str, u32),
+    /// A name and its rank: the word it is the stem of stays.
+    Name(u32),
     Unknown,
 }
 
@@ -1508,8 +1511,10 @@ fn stem(s: &str, exact: bool, language: Language, rules: &Rules, lists: &Lists) 
         return Stem::Unknown;
     }
     match sound(s, language, rules) {
-        Some(hit) if !exact || hit.cost == 0 => Stem::Write(hit.word, hit.rank),
-        _ => Stem::Unknown,
+        Some(hit) if exact && hit.cost > 0 => Stem::Unknown,
+        Some(hit) if hit.name => Stem::Name(hit.rank),
+        Some(hit) => Stem::Write(hit.word, hit.rank),
+        None => Stem::Unknown,
     }
 }
 
@@ -1594,7 +1599,7 @@ pub(super) fn word(
         let end = rules.genitive?;
         for (s, exact) in stems(w, end, rules) {
             match stem(&s, exact, language, rules, lists) {
-                Stem::Keep => return None,
+                Stem::Keep | Stem::Name(_) => return None,
                 Stem::Write(e, _) => return Some(format!("{e}{}", shown(end))),
                 Stem::Unknown => {}
             }
@@ -1625,13 +1630,16 @@ pub(super) fn word(
                 Stem::Write(e, rank) if hit.is_none_or(|h| rank < h.rank) => {
                     return Some(format!("{e}{}", shown(end)));
                 }
+                Stem::Name(rank) if hit.is_none_or(|h| rank < h.rank) => return None,
                 _ => {}
             }
         }
     }
-    if let Some(hit) = hit {
+    if let Some(hit) = hit.filter(|h| !h.name) {
         return Some(hit.word.to_string());
     }
+    // no word, or a name: the stem before an ending is written when it is the commoner word
+    // ("car-lō", in the car, is not "Carlo")
     for (end, shown) in rules.endings {
         let tried = stems(w, end, rules);
         if tried.is_empty() {
@@ -1643,8 +1651,12 @@ pub(super) fn word(
         }
         for (s, exact) in tried {
             match stem(&s, exact, language, rules, lists) {
-                Stem::Keep => return None,
-                Stem::Write(e, _) => return Some(format!("{e}{shown}")),
+                Stem::Keep | Stem::Name(_) => return None,
+                Stem::Write(e, rank) => {
+                    return hit
+                        .is_none_or(|name| rank < name.rank)
+                        .then(|| format!("{e}{shown}"));
+                }
                 Stem::Unknown => {}
             }
         }
