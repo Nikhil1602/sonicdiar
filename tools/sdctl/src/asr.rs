@@ -99,6 +99,11 @@ pub struct TuneLmArgs {
 /// IndicConformer decoding options.
 #[derive(clap::Args, Debug, Clone)]
 pub struct IndicOpts {
+    /// Load IndicConformer's encoder with 8-bit weights, `encoder.int8.onnx` in the assets
+    /// directory (made by tools/models/quantize_indicconformer.py): about a third of the
+    /// memory.
+    #[arg(long)]
+    pub indic_compact: bool,
     /// IndicConformer decoding: ctc or rnnt.
     #[arg(long, default_value = "ctc")]
     pub indic_decoding: Decoding,
@@ -384,6 +389,7 @@ impl IndicOpts {
             None => Vec::new(),
         };
         Ok(sonicdiar::engines::IndicOptions {
+            compact: self.indic_compact,
             decoding: self.indic_decoding,
             lm: self.indic_lm.clone(),
             lm_beam: self.lm_beam,

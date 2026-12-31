@@ -86,6 +86,13 @@ pub struct Transcription {
     /// installed. Whisper makes several times more errors on these languages, so `false`
     /// is for testing only.
     pub indic: Option<bool>,
+    /// Load IndicConformer with the compact copy of its encoder (`encoder.int8.onnx` beside
+    /// the model's files, 8-bit weights): about 0.9 GB of memory in place of 2.6 GB, and less
+    /// computing. Its word error on FLEURS differs from the published model's by less than
+    /// the test can show (docs/compact-model.md). Off by default. The copy is made once on
+    /// the machine by `tools/models/quantize_indicconformer.py`; a session that asks for it
+    /// and does not find it does not start.
+    pub indic_compact: bool,
     /// Directory of IndicConformer language models, which lower its error rate: a word model
     /// `<code>.bin` per language and, where it is there, a letter model `<code>.letters.bin`
     /// beside it. `None` (the default): `<models_dir>/lm` when that directory exists.
@@ -124,6 +131,7 @@ impl Default for Transcription {
             mixed_speech: "auto".into(),
             whisper_model: Some(PathBuf::from("ggml-large-v3-turbo-q5_0.bin")),
             indic: None,
+            indic_compact: false,
             indic_lm: None,
             partials: true,
             numbers_as_digits: true,

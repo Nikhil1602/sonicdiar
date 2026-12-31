@@ -227,6 +227,21 @@ pub fn indic_installed(dir: &Path) -> bool {
         })
 }
 
+/// Whether the compact copy of IndicConformer's encoder is in `dir`, beside the model's files
+/// (`transcription.indic_compact`). It is made on this machine by
+/// `tools/models/quantize_indicconformer.py`, so no size or hash is pinned for it.
+pub fn indic_compact_installed(dir: &Path) -> bool {
+    manifest()
+        .bundles
+        .iter()
+        .filter(|b| b.group == "indic")
+        .any(|b| {
+            dir.join(&b.dir)
+                .join(sd_asr::indic::Encoder::Compact.file())
+                .is_file()
+        })
+}
+
 /// Downloads the missing or mismatching files of `group` (or only `only`, an id), and this
 /// platform's ONNX Runtime library, into `dir`. Every file is checked against the manifest.
 pub fn fetch(

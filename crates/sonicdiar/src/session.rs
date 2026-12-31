@@ -329,6 +329,23 @@ fn custom_words_warnings(
     warnings
 }
 
+/// The script that makes IndicConformer's compact encoder, named in the error below.
+const COMPACT_SCRIPT: &str = "tools/models/quantize_indicconformer.py";
+
+/// The compact encoder was asked for and IndicConformer is loaded from `dir`: an error when
+/// the file is not there. Loading the published encoder in its place would take the memory
+/// the application meant to save.
+fn compact_encoder(dir: &Path) -> Result<()> {
+    let file = dir.join(sd_asr::indic::Encoder::Compact.file());
+    if file.is_file() {
+        return Ok(());
+    }
+    Err(Error::Config(format!(
+        "indic_compact: {} not found; make it once with {COMPACT_SCRIPT}",
+        file.display()
+    )))
+}
+
 fn asr_setup(cfg: &Config) -> Result<Option<(AsrSetup, Vec<String>)>> {
     let Some(t) = &cfg.transcription else {
         return Ok(None);
@@ -355,7 +372,13 @@ fn asr_setup(cfg: &Config) -> Result<Option<(AsrSetup, Vec<String>)>> {
             )));
         }
     }
+    // A session that does not load IndicConformer has nothing to make smaller.
+    let compact = t.indic_compact && indic.is_some();
+    if let Some(dir) = indic.as_deref().filter(|_| compact) {
+        compact_encoder(dir)?;
+    }
     let options = IndicOptions {
+        compact,
         lm: indic_lm_dir(cfg, t),
         numbers_as_digits: t.numbers_as_digits,
         english_as_english: t.english_as_english,
@@ -687,6 +710,24 @@ mod tests {
         let plan = asr_plan(&t(r#"{"language": "en", "mixed_speech": "native"}"#), true).unwrap();
         assert!(plan.whisper && !plan.indic && plan.warnings.is_empty());
         assert_eq!(plan.lean, 0.0);
+    }
+
+    #[test]
+    fn the_compact_encoder_must_be_there_when_asked_for() {
+        let dir = std::env::temp_dir().join(format!("sd-compact-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let message = match compact_encoder(&dir) {
+            Err(Error::Config(m)) => m,
+            other => panic!("{other:?}"),
+        };
+        assert!(
+            message.contains("encoder.int8.onnx")
+                && message.ends_with("make it once with tools/models/quantize_indicconformer.py"),
+            "{message}"
+        );
+        std::fs::write(dir.join("encoder.int8.onnx"), b"").unwrap();
+        assert!(compact_encoder(&dir).is_ok());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

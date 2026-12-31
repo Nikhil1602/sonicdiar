@@ -281,6 +281,8 @@ fn info(app: &App) -> Reply {
             "defaults": Config::default(),
             "transcription_defaults": sonicdiar::Transcription::default(),
             "lm_languages": lm_languages(&app.models),
+            // The compact copy of IndicConformer's encoder is made locally: offered when there.
+            "indic_compact": sonicdiar::models::indic_compact_installed(&app.models),
             // Whisper can run on the graphics card only in a build with the `vulkan` feature.
             "gpu_build": cfg!(feature = "vulkan"),
         }),

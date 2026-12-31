@@ -71,6 +71,7 @@ Every number here was measured, and each report describes the method and what is
 | Language detection | Right on 99.7% of whole clips (about 13 s). For single sentences of 2 s: 92% in the Indian languages and 100% in the others | [Language identification](docs/language-identification.md) |
 | English words in English letters | In 100 written sentences each of Hindi, Gujarati and Marathi, 267 of 6,764 words were changed: no native word among them, and 3 given the wrong English word. Of the words nobody reviewed, about 1 changed word in 20 is wrong | [English words](docs/english-words.md) |
 | Names and terms | With a session's rare words listed (`custom_words`), 82% of the words outside the word model were written right on the FLEURS test set, against 51% without a list; the mean word error of the 11 Indian languages was then 12.9% | [Names and terms](docs/custom-words.md) |
+| IndicConformer in less memory | The compact copy of the model (8-bit weights, `indic_compact`) takes 0.9 GB of memory where the published model takes 2.6 GB, and 0.051 s of computing per second of speech where it takes 0.072 s. Its mean word error on the FLEURS test set is 15.4%, the same as the published model's | [Compact model](docs/compact-model.md) |
 | Speaker labels, offline | 15–16% diarization error on AMI meetings, against 40.5% for a plain baseline | [M4](docs/m4-report.md) |
 | Speaker labels, live | Wrong speaker on 6.9% of transcribed speech as first shown, and 5.6% after re-clustering | [M4](docs/m4-report.md) |
 
@@ -82,11 +83,12 @@ Compute time divided by audio time. A value below 1 keeps up with live speech.
 |---|---|---|---|
 | Voice detection | CPU, one thread per stream | 0.004 | Yes |
 | Speaker labels | CPU | 0.02–0.03 | Yes |
-| IndicConformer-600M | CPU, 8 threads | 0.08–0.10 | Yes |
+| IndicConformer-600M | CPU, 8 threads | 0.07 | Yes |
+| IndicConformer-600M, compact copy | CPU, 8 threads | 0.05 | Yes |
 | Whisper small | CPU, 12 threads | 0.35 | Yes |
 | Whisper large-v3-turbo q5 | CPU, 12 threads | 2.2–3.1 | No. Use a GPU build, or Whisper small |
 
-Sources: [M2](docs/m2-report.md), [M3](docs/m3-report.md), [M4](docs/m4-report.md) and [Whisper on a CPU](docs/asr-speed.md).
+Sources: [M2](docs/m2-report.md), [M3](docs/m3-report.md), [M4](docs/m4-report.md), [Whisper on a CPU](docs/asr-speed.md) and [the compact model](docs/compact-model.md).
 
 ### Accuracy by language
 
@@ -131,6 +133,23 @@ Sources: [M2](docs/m2-report.md), [M3](docs/m3-report.md), [M4](docs/m4-report.m
 - **An unrelated list costs little.** With 1,000 listed words that nobody says, the mean word error is 15.6%.
 
 Details are in the [M3 report](docs/m3-report.md), the [error-rate report](docs/error-rate.md) and [Names and terms for a session](docs/custom-words.md).
+
+### IndicConformer in less memory
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/compact-model-dark.png">
+    <img src="docs/images/compact-model-light.png" width="880" alt="IndicConformer's published model against its compact copy with 8-bit weights, on the FLEURS test set. Peak memory while transcribing: 2.6 GB and 0.9 GB. Computing time per second of speech: 0.072 s and 0.051 s. Mean word error of the 11 Indian languages: 15.4% and 15.4%">
+  </picture>
+</p>
+
+- **The compact copy is the same network with 8-bit weights.** A script makes it once on the machine from the published model: one file of 654 MB, where the published encoder is 2.4 GB.
+- **It takes about a third of the memory.** 0.9 GB where the published model takes 2.6 GB, with the language models of one language loaded. It also loads in 3 s, not 7 s.
+- **It computes 1.4 times as fast** on the test laptop's 8 threads.
+- **The error rate is the same within what the test can show.** The mean word error on the test set is 15.4% with either. On the dev set it is 14.50% with the copy and 14.35% with the published model, a difference inside what 100 clips per language can show.
+- **It is off by default.** Set `indic_compact: true` once the copy is made. Other processors were not measured.
+
+Details are in [A smaller IndicConformer](docs/compact-model.md).
 
 ### Language detection on short sentences
 
@@ -256,6 +275,7 @@ tools/ui            sonicdiar-ui: a local test page for the SDK (start/pause/res
                     live transcript with speaker labels)
 tools/eval          evaluation scripts (language-ID rules, recordings, live playlist)
 tools/testdata      fetchers/builders for test data, LM text and number tables
+tools/models        the script that makes IndicConformer's compact copy (8-bit weights)
 models/             manifest and lock files of pinned (sha256) models and ONNX Runtime libraries
 docs/               architecture proposal, roadmap, milestone reports
 ```
@@ -284,6 +304,7 @@ docs/               architecture proposal, roadmap, milestone reports
 - **English words inside Hindi, Gujarati and Marathi speech can be written in English.** With `english_as_english: true`, "बेसिकली ये एक ऐसी चीज है" becomes "basically ये एक ऐसी चीज है"; a word that could be either stays as it is. Without the setting, and in the other Indian languages, English words are written in the language's script.
 - **Names and terms can be listed for a session.** With `custom_words: ["નિખિલ", "क्वांटम"]`, IndicConformer writes the listed words more often, also with an ending ("રામ" covers "રામને"). Each word is listed in the script of the language it is spoken in. Whisper's languages are not affected.
 - **Spoken numbers become digits** in all 11 Indian languages.
+- **IndicConformer can run in a third of the memory.** With `indic_compact: true` it loads its compact copy, which has to be made once on the machine ([Models](#models)).
 
 ## Build from source
 
@@ -351,6 +372,18 @@ for l in bn gu hi kn ml mr pa ta te or ur; do cargo run --release -p sdctl -- as
 
 A language with a word model and no letter model still works, with the settings measured for the word model alone and a higher error rate ([error-rate report](docs/error-rate.md)). A session warns when it starts with such a language.
 
+IndicConformer's compact copy is optional and is also made locally. It needs the published model, about 5 GB of free memory for a minute, and two Python packages:
+
+```bash
+pip install onnx onnxruntime
+```
+
+```bash
+python tools/models/quantize_indicconformer.py
+```
+
+This writes `models/indicconformer/assets/encoder.int8.onnx` (654 MB), which the engine loads with `indic_compact: true` ([A smaller IndicConformer](docs/compact-model.md)).
+
 Speaker diarization models (WeSpeaker ResNet34-LM, pyannote segmentation-3.0):
 
 ```bash
@@ -406,6 +439,7 @@ Without `--gpu`, Whisper runs on the CPU.
 - `--no-itn` keeps spoken numbers as words.
 - `--english-words` writes the English words of a Hindi, Gujarati or Marathi sentence in English letters.
 - `--custom-words <file>` lists names and terms to expect, one to a line, in the script of the language they are spoken in.
+- `--indic-compact` loads IndicConformer's compact copy (0.9 GB of memory where the published model takes 2.6 GB).
 - `--indic-decoding rnnt` uses RNN-T instead of CTC.
 
 ### Evaluation
@@ -481,7 +515,7 @@ SonicDiar is at version 0.1.0. Each milestone ended with a report giving the mea
 - **Linux and macOS capture** are validated in CI with virtual devices. A run on real hardware is still open for both.
 - **GPU acceleration** is a build option through Vulkan. The release builds run Whisper on the CPU, and no Metal option is exposed for macOS yet.
 - **Model choice is manual.** The default Whisper model is 2–3 times slower than real time on a laptop CPU, so CPU-only machines should use Whisper `small`.
-- **IndicConformer uses about 2.6 GB of memory**, with the word and letter models of one language loaded.
+- **IndicConformer uses about 2.6 GB of memory**, with the word and letter models of one language loaded. Its compact copy (`indic_compact`) uses 0.9 GB and has to be made on the machine first; it was measured on one processor.
 - **Very short sentences can land in the wrong language.** Under about 1.5 s, more than one sentence in four does when all 15 languages are allowed.
 - **The 4-hour run covered capture and processing.** An 8-hour run with transcription and speaker labels is still planned.
 - **Speaker labels were scored on four English AMI meetings** (92 minutes).
@@ -502,6 +536,7 @@ The plan from M2.5 on, including the cross-platform backend contract and the tes
 | [Word error rate of the Indian languages](docs/error-rate.md) | Where the errors came from, the letter model and number rules that lowered them, what was tried and dropped |
 | [English words in English letters](docs/english-words.md) | Writing "बेसिकली" as "basically": the setting, how a word is recognised, the measurements |
 | [Names and terms for a session](docs/custom-words.md) | Listing the words a session expects: the setting, how the search uses the list, what it gains and costs |
+| [A smaller IndicConformer](docs/compact-model.md) | The compact copy with 8-bit weights: how it is made and used, memory, speed, error rate, what was not measured |
 | Milestone reports | [M0](docs/m0-report.md) · [M1](docs/m1-report.md) · [M2](docs/m2-report.md) · [M2.5](docs/m2.5-report.md) · [M3](docs/m3-report.md) · [M4](docs/m4-report.md) · [M6](docs/m6-report.md) · [M7](docs/m7-report.md) · [M8](docs/m8-report.md) |
 
 ## Licence

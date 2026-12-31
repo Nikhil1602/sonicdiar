@@ -29,6 +29,8 @@ export interface Transcription {
   whisper_model?: string | null;
   /** IndicConformer for the Indian languages; null (the default): on when it is installed. */
   indic?: boolean | null;
+  /** IndicConformer with 8-bit weights (`encoder.int8.onnx`, made once by tools/models/quantize_indicconformer.py): about a third of the memory. */
+  indic_compact?: boolean;
   /** Language-model directory; null (the default): `<models_dir>/lm` when it exists; 'none': off. */
   indic_lm?: string | null;
   partials?: boolean;

@@ -16,6 +16,8 @@ use crate::{Error, Result};
 /// IndicConformer decoding options.
 #[derive(Debug, Clone)]
 pub struct IndicOptions {
+    /// Load the encoder with 8-bit weights, `encoder.int8.onnx` (`sd_asr::indic::Encoder`).
+    pub compact: bool,
     pub decoding: Decoding,
     /// Directory of word language models `<code>.bin`: CTC decoding then uses beam search with
     /// the model of the language, where one exists.
@@ -49,6 +51,7 @@ pub struct IndicOptions {
 impl Default for IndicOptions {
     fn default() -> Self {
         Self {
+            compact: false,
             decoding: Decoding::Ctc,
             lm: None,
             lm_beam: 32,
@@ -152,6 +155,9 @@ impl Engines {
             let mut cfg = IndicConfig::new(dir);
             if let Some(t) = threads {
                 cfg.threads = t;
+            }
+            if indic_options.compact {
+                cfg.encoder = sd_asr::indic::Encoder::Compact;
             }
             cfg.decoding = indic_options.decoding;
             if !indic_options.numbers_as_digits {

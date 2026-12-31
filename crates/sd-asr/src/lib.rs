@@ -42,6 +42,12 @@ pub use router::{LanguageDetector, Recognizer, Router};
 pub enum AsrError {
     #[error("model file not found: {0} (run `sdctl models fetch --group asr`)")]
     MissingModel(String),
+    /// IndicConformer's encoder with 8-bit weights. It is made on the machine, not fetched.
+    #[error(
+        "compact encoder not found: {0} (make it once with \
+         tools/models/quantize_indicconformer.py)"
+    )]
+    MissingCompactEncoder(String),
     #[error("{0} is not supported by this engine")]
     Unsupported(Language),
     #[error("engine error: {0}")]

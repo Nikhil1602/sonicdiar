@@ -76,10 +76,35 @@ impl std::str::FromStr for Decoding {
     }
 }
 
+/// Which copy of the encoder, the network that holds nearly all of the model's weights, is
+/// loaded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Encoder {
+    /// `encoder.onnx`: the published network, with 32-bit weights.
+    #[default]
+    Full,
+    /// `encoder.int8.onnx`: the same network with the weights of its matrix products and
+    /// 1x1 convolutions held in 8 bits. It is made once from the published files by
+    /// `tools/models/quantize_indicconformer.py` and takes about a third of the memory
+    /// (docs/compact-model.md).
+    Compact,
+}
+
+impl Encoder {
+    /// The file in the model's `assets` directory.
+    pub fn file(self) -> &'static str {
+        match self {
+            Encoder::Full => "encoder.onnx",
+            Encoder::Compact => "encoder.int8.onnx",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct IndicConfig {
     /// The model's `assets` directory.
     pub dir: PathBuf,
+    pub encoder: Encoder,
     /// Threads for the encoder.
     pub threads: usize,
     pub decoding: Decoding,
@@ -128,6 +153,7 @@ impl IndicConfig {
             .clamp(1, 8);
         Self {
             dir: dir.into(),
+            encoder: Encoder::default(),
             threads,
             decoding: Decoding::default(),
             lm: None,
@@ -238,6 +264,16 @@ fn read_json(path: &Path) -> Result<serde_json::Value> {
     serde_json::from_str(&text).map_err(|e| engine_err(format!("{}: {e}", path.display())))
 }
 
+/// The encoder's file in `dir`. The compact copy is made on the machine, so its absence has
+/// its own error: the hint to fetch the model would not help.
+fn encoder_file(dir: &Path, encoder: Encoder) -> Result<PathBuf> {
+    let path = dir.join(encoder.file());
+    if encoder == Encoder::Compact && !path.is_file() {
+        return Err(AsrError::MissingCompactEncoder(path.display().to_string()));
+    }
+    Ok(path)
+}
+
 fn session(path: &Path, threads: usize) -> Result<Session> {
     if !path.is_file() {
         return Err(AsrError::MissingModel(path.display().to_string()));
@@ -332,7 +368,7 @@ impl IndicConformer {
             }
         };
         let sessions = Sessions {
-            encoder: session(&dir.join("encoder.onnx"), cfg.threads)?,
+            encoder: session(&encoder_file(dir, cfg.encoder)?, cfg.threads)?,
             ctc: session(&dir.join("ctc_decoder.onnx"), 1)?,
             rnnt,
         };
@@ -1064,6 +1100,48 @@ mod tests {
         let var: f32 = band.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / (frames - 1) as f32;
         assert!(mean.abs() < 1e-4, "{mean}");
         assert!((var - 1.0).abs() < 1e-2, "{var}");
+    }
+
+    #[test]
+    fn a_missing_compact_encoder_names_the_script_that_makes_it() {
+        let dir = std::env::temp_dir().join(format!("sd-asr-compact-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let message = encoder_file(&dir, Encoder::Compact)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            message,
+            format!(
+                "compact encoder not found: {} (make it once with \
+                 tools/models/quantize_indicconformer.py)",
+                dir.join("encoder.int8.onnx").display()
+            )
+        );
+        // The published encoder's absence is the loader's to report, with the hint to fetch.
+        assert_eq!(
+            encoder_file(&dir, Encoder::Full).unwrap(),
+            dir.join("encoder.onnx")
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The copy with 8-bit weights is made on this machine, so it is tested where it exists:
+    /// the runtime library must know the integer operators it is built from.
+    #[test]
+    fn the_compact_encoder_loads_and_runs() {
+        let compact = |d: &PathBuf| d.join(Encoder::Compact.file()).is_file();
+        let Some(dir) = model_dir().filter(compact) else {
+            eprintln!("no compact encoder; skipped");
+            return;
+        };
+        let mut cfg = IndicConfig::new(dir);
+        cfg.encoder = Encoder::Compact;
+        let m = IndicConformer::new(cfg).unwrap();
+        let pcm: Vec<f32> = (0..32_000)
+            .map(|i| (i as f32 * 0.07).sin() * 0.1 + ((i * 7919) % 13) as f32 * 1e-3)
+            .collect();
+        // A tone is not speech: what it is written as does not matter, only that it runs.
+        m.transcribe(&pcm, Language::Hindi).unwrap();
     }
 
     #[test]
