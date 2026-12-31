@@ -135,6 +135,14 @@ pub struct IndicOpts {
     /// the model's own output.
     #[arg(long)]
     pub english_words: bool,
+    /// File of names and terms the session expects, one to a line, in the script of the
+    /// language they are spoken in ("નિખિલ"). IndicConformer then writes them more often,
+    /// where the language has a word model (--indic-lm); an ending may follow a listed word.
+    #[arg(long)]
+    pub custom_words: Option<PathBuf>,
+    /// Bonus in nats for each letter of a word from --custom-words [default: 1].
+    #[arg(long, allow_hyphen_values = true)]
+    pub lm_word_bonus: Option<f32>,
     /// Auto with both engines: lean towards the Indian languages (positive) or away from
     /// them when a sentence could be either.
     #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
@@ -311,7 +319,7 @@ impl AsrArgs {
         let engines = Engines::load(
             self.asr_model.as_deref(),
             self.indic.as_deref(),
-            &self.indic_opts.options(),
+            &self.indic_opts.options()?,
             &sonicdiar::engines::WhisperOptions {
                 gpu: self.gpu,
                 gpu_device: self.gpu_device,
@@ -364,9 +372,18 @@ impl AsrArgs {
 pub use sonicdiar::engines::Engines;
 
 impl IndicOpts {
-    /// The engine options these flags describe.
-    pub fn options(&self) -> sonicdiar::engines::IndicOptions {
-        sonicdiar::engines::IndicOptions {
+    /// The engine options these flags describe. Reads the --custom-words file.
+    pub fn options(&self) -> std::io::Result<sonicdiar::engines::IndicOptions> {
+        let custom_words = match &self.custom_words {
+            Some(path) => std::fs::read_to_string(path)
+                .map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", path.display())))?
+                .lines()
+                .map(|line| line.trim().to_string())
+                .filter(|line| !line.is_empty())
+                .collect(),
+            None => Vec::new(),
+        };
+        Ok(sonicdiar::engines::IndicOptions {
             decoding: self.indic_decoding,
             lm: self.indic_lm.clone(),
             lm_beam: self.lm_beam,
@@ -377,8 +394,10 @@ impl IndicOpts {
             lm_letter_bonus: self.lm_letter_bonus,
             numbers_as_digits: !self.no_itn,
             english_as_english: self.english_words,
+            custom_words,
+            custom_bonus: self.lm_word_bonus,
             auto_lean: self.auto_lean,
-        }
+        })
     }
 }
 
@@ -490,7 +509,7 @@ fn eval(a: EvalArgs) -> CliResult {
     } = Engines::load(
         a.model.as_deref(),
         a.indic.as_deref(),
-        &a.indic_opts.options(),
+        &a.indic_opts.options()?,
         &{
             let o = sonicdiar::engines::WhisperOptions {
                 beam: a.beam,

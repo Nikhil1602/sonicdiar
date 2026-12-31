@@ -291,7 +291,16 @@ The same sorting, on the output of the engine now:
   floor that no change to the engine removes. It cannot be separated exactly from real
   errors, because a one-letter difference can be either.
 - **Words outside the word list are still wrong 48% of the time.** This is the largest piece
-  that a better model of the language could still reach.
+  that a better model of the language could still reach. An application that knows the
+  session's names and terms can list them, which leaves 18% wrong
+  ([custom-words.md](custom-words.md)).
+- **Recorded sessions were replayed, not scored.** Seven recorded sessions (22 minutes, 68
+  lines in Indian languages) were replayed through the engine with the letter models and
+  with the word models alone. The lines, their times, speakers and languages are the same;
+  the text differs in 31 lines. There is no reference text for them. Read side by side,
+  three words with a doubled vowel sign are now written properly, and in one sentence an
+  English term in Gujarati letters was lost ("ક્વોન્ટમ કમ્પ્યુટિંગ" became "કોમ્પ્યુટિંગ"), which a
+  list of the session's terms brings back.
 - **Joined words.** Gujarati, Odia and Telugu now join more words than before (Gujarati 3.0%
   of its words, from 2.4%). A larger bonus per word was tried for Gujarati and Odia and did
   not lower their error rate on dev.

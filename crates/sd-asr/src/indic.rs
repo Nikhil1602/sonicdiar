@@ -94,6 +94,10 @@ pub struct IndicConfig {
     /// which the published error rates were measured on, writes every word in the language's
     /// script.
     pub english_words: bool,
+    /// Names and terms of this session, in the script of the language they are spoken in
+    /// ([`crate::custom`]). The beam search treats them as known words and favours them, in
+    /// the languages that have a word model (`lm`).
+    pub custom_words: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -129,6 +133,7 @@ impl IndicConfig {
             lm: None,
             itn: Some(crate::itn::ItnConfig::default()),
             english_words: false,
+            custom_words: Vec::new(),
         }
     }
 }
@@ -189,6 +194,8 @@ pub struct IndicConformer {
     lm: Option<IndicLm>,
     itn: Option<crate::itn::ItnConfig>,
     english_words: bool,
+    /// The application's words, if it listed any.
+    custom: Option<crate::custom::CustomWords>,
     /// Language models loaded on first use (None: no model file for that language).
     lms: Mutex<HashMap<Language, Option<Arc<crate::lm::NgramLm>>>>,
     letter_lms: Mutex<HashMap<Language, Option<Arc<crate::letters::LetterLm>>>>,
@@ -338,6 +345,8 @@ impl IndicConformer {
             lm: cfg.lm,
             itn: cfg.itn,
             english_words: cfg.english_words,
+            custom: Some(crate::custom::CustomWords::new(&cfg.custom_words))
+                .filter(|c| !c.is_empty()),
             lms: Mutex::new(HashMap::new()),
             letter_lms: Mutex::new(HashMap::new()),
             langs,
@@ -527,7 +536,12 @@ impl IndicConformer {
                         Some(_) => &cfg.beam,
                         None => &cfg.words_only,
                     };
-                    Self::beam_path(&logits, vocab, Some(&lm), letters.as_deref(), beam)
+                    let fusion = crate::ctc_beam::Fusion {
+                        words: Some(&lm),
+                        letters: letters.as_deref(),
+                        custom: self.custom.as_ref(),
+                    };
+                    Self::beam_path(&logits, vocab, &fusion, beam)
                 }
                 None => Self::ctc_path(&logits, vocab),
             },
@@ -595,8 +609,7 @@ impl IndicConformer {
     fn beam_path(
         logits: &Logits,
         vocab: &LangVocab,
-        lm: Option<&crate::lm::NgramLm>,
-        letters: Option<&crate::letters::LetterLm>,
+        fusion: &crate::ctc_beam::Fusion,
         cfg: &crate::ctc_beam::BeamConfig,
     ) -> Vec<(usize, usize, usize)> {
         let rows = Self::language_rows(logits, vocab);
@@ -606,8 +619,7 @@ impl IndicConformer {
             |t| &rows[t * n..(t + 1) * n],
             n - 1,
             &vocab.tokens,
-            lm,
-            letters,
+            fusion,
             cfg,
         )
     }
@@ -662,8 +674,11 @@ impl IndicConformer {
                 |t| &f.rows[t * n..(t + 1) * n],
                 n - 1,
                 &vocab.tokens,
-                lm,
-                letters,
+                &crate::ctc_beam::Fusion {
+                    words: lm,
+                    letters,
+                    custom: self.custom.as_ref(),
+                },
                 cfg,
             ),
             None => {

@@ -102,6 +102,13 @@ pub struct Transcription {
     /// reviewed list of native words per language; a word that could be either stays as it
     /// is (docs/english-words.md). Needs IndicConformer.
     pub english_as_english: bool,
+    /// Names and terms this session expects (people, products, places), which IndicConformer
+    /// then writes more often: `["નિખિલ", "क्वांटम"]`. Write each word in the script of the
+    /// language it is spoken in; a word in Latin letters cannot match. An ending may follow a
+    /// listed word ("રામ" also covers "રામને"). Used for the Indian languages that have a
+    /// word model (`indic_lm`). Keep the list to the words of the session: each listed word
+    /// is also written a little more often where it was not said (docs/custom-words.md).
+    pub custom_words: Vec<String>,
     /// Run Whisper on the GPU (builds with GPU support only).
     pub gpu: bool,
     pub gpu_device: i32,
@@ -121,6 +128,7 @@ impl Default for Transcription {
             partials: true,
             numbers_as_digits: true,
             english_as_english: false,
+            custom_words: Vec::new(),
             gpu: false,
             gpu_device: 0,
             threads: None,

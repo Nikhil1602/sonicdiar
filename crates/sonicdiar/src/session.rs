@@ -273,6 +273,62 @@ fn letter_model_warning(dir: &Path, languages: &[sd_asr::Language]) -> Option<St
     })
 }
 
+/// A list longer than this is reported: on FLEURS dev, 1,000 listed words that nobody says
+/// raise the word error rate by 0.2 points and 5,000 by 0.6 (docs/custom-words.md).
+const MANY_CUSTOM_WORDS: usize = 1000;
+
+/// Warnings about `transcription.custom_words`: a list that cannot do anything, entries that
+/// cannot match, and a list long enough to cost accuracy. `lm` is the language-model
+/// directory IndicConformer searches with (None: it is off, or has none); `languages` are
+/// the session's (none: all of them).
+fn custom_words_warnings(
+    words: &[String],
+    lm: Option<&Path>,
+    languages: &[sd_asr::Language],
+) -> Vec<String> {
+    let entries = words.iter().filter(|w| !w.trim().is_empty()).count();
+    if entries == 0 {
+        return Vec::new();
+    }
+    let all = sd_asr::Language::ALL;
+    let languages = if languages.is_empty() {
+        &all[..]
+    } else {
+        languages
+    };
+    let word_model = |dir: &Path| {
+        languages
+            .iter()
+            .filter_map(|l| l.indic_code())
+            .any(|code| dir.join(format!("{code}.bin")).is_file())
+    };
+    if !lm.is_some_and(word_model) {
+        return vec![
+            "custom_words has no effect: it needs IndicConformer and a word model (indic_lm) \
+             for an Indian language of the session"
+                .into(),
+        ];
+    }
+    let mut warnings = Vec::new();
+    let latin = words
+        .iter()
+        .filter(|w| w.chars().any(|c| c.is_ascii_alphabetic()))
+        .count();
+    if latin > 0 {
+        warnings.push(format!(
+            "{latin} of the custom_words are in Latin letters and cannot match: IndicConformer \
+             writes every word in the script of the sentence's language"
+        ));
+    }
+    if entries > MANY_CUSTOM_WORDS {
+        warnings.push(format!(
+            "custom_words has {entries} entries: a long list also writes its words where they \
+             were not said; keep it to the names and terms of the session"
+        ));
+    }
+    warnings
+}
+
 fn asr_setup(cfg: &Config) -> Result<Option<(AsrSetup, Vec<String>)>> {
     let Some(t) = &cfg.transcription else {
         return Ok(None);
@@ -303,17 +359,20 @@ fn asr_setup(cfg: &Config) -> Result<Option<(AsrSetup, Vec<String>)>> {
         lm: indic_lm_dir(cfg, t),
         numbers_as_digits: t.numbers_as_digits,
         english_as_english: t.english_as_english,
+        custom_words: t.custom_words.clone(),
         auto_lean: plan.lean,
         ..Default::default()
     };
     let mut warnings = plan.warnings;
-    if let (true, Some(dir)) = (plan.indic, &options.lm) {
-        let named = match plan.language {
-            sd_asr::LanguageChoice::Fixed(l) => vec![l],
-            sd_asr::LanguageChoice::Auto => plan.wanted.clone(),
-        };
+    let named = match plan.language {
+        sd_asr::LanguageChoice::Fixed(l) => vec![l],
+        sd_asr::LanguageChoice::Auto => plan.wanted.clone(),
+    };
+    let searched = options.lm.as_deref().filter(|_| plan.indic);
+    if let Some(dir) = searched {
         warnings.extend(letter_model_warning(dir, &named));
     }
+    warnings.extend(custom_words_warnings(&t.custom_words, searched, &named));
     let engines = Engines::load(
         whisper.as_deref(),
         indic.as_deref(),
@@ -628,6 +687,47 @@ mod tests {
         let plan = asr_plan(&t(r#"{"language": "en", "mixed_speech": "native"}"#), true).unwrap();
         assert!(plan.whisper && !plan.indic && plan.warnings.is_empty());
         assert_eq!(plan.lean, 0.0);
+    }
+
+    #[test]
+    fn custom_words_are_reported_where_they_cannot_do_anything() {
+        use sd_asr::Language::{English, Hindi, Tamil};
+        let dir = std::env::temp_dir().join(format!("sd-custom-words-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("hi.bin"), b"").unwrap();
+        let list = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        let said = |words: &[&str], lm: Option<&Path>, languages: &[sd_asr::Language]| {
+            custom_words_warnings(&list(words), lm, languages)
+        };
+        // nothing listed: never mentioned
+        assert!(said(&[], None, &[]).is_empty());
+        assert!(said(&["", "  "], None, &[English]).is_empty());
+        // a word model for a language of the session: nothing to report
+        assert!(said(&["निखिल"], Some(&dir), &[]).is_empty());
+        assert!(said(&["निखिल"], Some(&dir), &[Hindi, English]).is_empty());
+        // no IndicConformer or no language models, or no word model for the session's languages
+        for (lm, languages) in [
+            (None, &[Hindi][..]),
+            (Some(dir.as_path()), &[Tamil, English][..]),
+            (Some(dir.as_path()), &[English][..]),
+        ] {
+            let warnings = said(&["निखिल"], lm, languages);
+            assert_eq!(warnings.len(), 1, "{languages:?}");
+            assert!(warnings[0].contains("no effect"), "{warnings:?}");
+        }
+        // a word in Latin letters cannot match
+        let warnings = said(&["Nikhil", "निखिल"], Some(&dir), &[Hindi]);
+        assert_eq!(warnings.len(), 1);
+        assert!(
+            warnings[0].starts_with("1 of the custom_words"),
+            "{warnings:?}"
+        );
+        // a very long list
+        let many: Vec<String> = (0..=MANY_CUSTOM_WORDS).map(|i| format!("शब्द{i}")).collect();
+        let warnings = custom_words_warnings(&many, Some(&dir), &[Hindi]);
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("1001 entries"), "{warnings:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

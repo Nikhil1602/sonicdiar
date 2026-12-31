@@ -35,6 +35,11 @@ pub struct IndicOptions {
     /// Write the English words of a Hindi, Gujarati or Marathi sentence in English letters
     /// (`sd_asr::latin`).
     pub english_as_english: bool,
+    /// Names and terms the session expects, in the script of the language they are spoken
+    /// in (`sd_asr::custom`), and the bonus for each letter of one (None: the measured
+    /// setting). Used where the language has a word model.
+    pub custom_words: Vec<String>,
+    pub custom_bonus: Option<f32>,
     /// Auto with both engines: added to the evidence that a sentence is in an Indian language
     /// (`sd_asr::router::GroupRule`). 0 is the measured balance; a positive lean writes a
     /// sentence that could be either in the Indian language.
@@ -54,6 +59,8 @@ impl Default for IndicOptions {
             lm_letter_bonus: None,
             numbers_as_digits: true,
             english_as_english: false,
+            custom_words: Vec::new(),
+            custom_bonus: None,
             auto_lean: 0.0,
         }
     }
@@ -151,6 +158,7 @@ impl Engines {
                 cfg.itn = None;
             }
             cfg.english_words = indic_options.english_as_english;
+            cfg.custom_words = indic_options.custom_words.clone();
             let beam = |measured: BeamConfig| BeamConfig {
                 beam: indic_options.lm_beam,
                 alpha: indic_options.lm_alpha.unwrap_or(measured.alpha),
@@ -160,6 +168,7 @@ impl Engines {
                 letter_bonus: indic_options
                     .lm_letter_bonus
                     .unwrap_or(measured.letter_bonus),
+                custom_bonus: indic_options.custom_bonus.unwrap_or(measured.custom_bonus),
                 ..measured
             };
             cfg.lm = indic_options.lm.as_ref().map(|dir| IndicLm {

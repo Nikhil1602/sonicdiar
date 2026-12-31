@@ -18,6 +18,7 @@
 pub mod auto;
 pub mod bleed;
 pub mod ctc_beam;
+pub mod custom;
 #[cfg(feature = "indic")]
 pub mod indic;
 pub mod itn;

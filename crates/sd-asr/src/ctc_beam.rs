@@ -16,9 +16,16 @@
 //! the next word on) would postpone its cost and push correct hypotheses out of the beam.
 //! The unknown-word penalty is therefore applied as soon as the open word can no longer
 //! become a vocabulary word (prefix check), not when it ends.
+//!
+//! Words the application lists ([`crate::custom`]) count as vocabulary words. While the open
+//! word is the beginning of a listed word the hypothesis holds `custom_bonus` for each of its
+//! letters. When the word ends it keeps the bonus of the longest listed word it begins with
+//! (the whole of it, if it is a listed word) and gives back the rest. A word that begins with
+//! a listed word is not charged as unknown either, so an ending may follow a listed word.
 
 use std::collections::HashMap;
 
+use crate::custom::CustomWords;
 use crate::letters::{LetterLm, LetterState};
 use crate::lm::{EOS, LmState, NgramLm, UNK};
 use crate::metrics::normalize;
@@ -43,6 +50,12 @@ pub struct BeamConfig {
     /// Bonus per letter in nats, before the weight (counters the letter model's preference
     /// for shorter text).
     pub letter_bonus: f32,
+    /// Bonus in nats for each letter of a word the application listed ([`crate::custom`]).
+    /// Tuned on FLEURS dev with the letter-model setting: 1.0 writes 82% of the listed words
+    /// that the word model does not know (52% without a list), and 1,000 listed words that
+    /// nobody says cost 0.2 points of word error. 1.5 writes 86% of them and costs 0.7
+    /// points (docs/custom-words.md).
+    pub custom_bonus: f32,
 }
 
 /// Defaults for IndicConformer with a word model and a letter model per language, tuned as
@@ -62,8 +75,17 @@ impl Default for BeamConfig {
             unk_penalty: -2.0,
             letters: 0.2,
             letter_bonus: 1.0,
+            custom_bonus: 1.0,
         }
     }
+}
+
+/// The models the search combines with the speech model's scores. Each is optional.
+#[derive(Clone, Copy, Default)]
+pub struct Fusion<'a> {
+    pub words: Option<&'a NgramLm>,
+    pub letters: Option<&'a LetterLm>,
+    pub custom: Option<&'a CustomWords>,
 }
 
 impl BeamConfig {
@@ -98,6 +120,11 @@ struct Beam {
     /// The open word is already known not to be a vocabulary word (penalty applied).
     oov: bool,
     letters: LetterState,
+    /// The bonus held for the open word while it is the beginning of a listed word.
+    credit: f32,
+    /// The part of `credit` that the open word keeps whatever follows: the bonus of a listed
+    /// word it begins with.
+    earned: f32,
 }
 
 /// What the language model said about a hypothesis, before weighting.
@@ -142,14 +169,14 @@ fn extend_hash(h: u64, tok: u16) -> u64 {
 
 /// Scores completed words of `text` (normalized like the LM's training text).
 fn score_words(
-    lm: Option<&NgramLm>,
+    fusion: &Fusion,
     cfg: &BeamConfig,
     state: LmState,
     text: &str,
     unk_already_penalized: bool,
     raw: &mut LmRaw,
 ) -> (f32, LmState) {
-    let Some(lm) = lm else {
+    let Some(lm) = fusion.words else {
         let n = normalize(text).split(' ').filter(|w| !w.is_empty()).count();
         raw.words += n as u32;
         return (cfg.beta * n as f32, state);
@@ -164,13 +191,22 @@ fn score_words(
         raw.words += 1;
         if id == UNK {
             raw.unknown += 1;
-            if !unk_already_penalized {
+            if !unk_already_penalized && !fusion.custom.is_some_and(|c| c.contains(w)) {
                 total += cfg.unk_penalty;
             }
         }
         st = s;
     }
     (total, st)
+}
+
+/// The bonus a hypothesis held for the word `text` and has not earned: all of it, unless the
+/// word is a listed word.
+fn unearned(custom: Option<&CustomWords>, text: &str, credit: f32) -> f32 {
+    match custom {
+        Some(c) if credit != 0.0 && !c.contains(&normalize(text)) => credit,
+        _ => 0.0,
+    }
 }
 
 /// Decodes `frames` frames of per-token log-probabilities (natural log, one row of
@@ -181,11 +217,10 @@ pub fn decode<'a>(
     logp: impl Fn(usize) -> &'a [f32],
     blank: usize,
     pieces: &[String],
-    lm: Option<&NgramLm>,
-    letters: Option<&LetterLm>,
+    fusion: &Fusion,
     cfg: &BeamConfig,
 ) -> Vec<(usize, usize, usize)> {
-    decode_nbest(frames, logp, blank, pieces, lm, letters, cfg)
+    decode_nbest(frames, logp, blank, pieces, fusion, cfg)
         .into_iter()
         .next()
         .map(|h| h.path)
@@ -200,11 +235,19 @@ pub fn decode_nbest<'a>(
     logp: impl Fn(usize) -> &'a [f32],
     blank: usize,
     pieces: &[String],
-    lm: Option<&NgramLm>,
-    letters: Option<&LetterLm>,
+    fusion: &Fusion,
     cfg: &BeamConfig,
 ) -> Vec<Hypothesis> {
-    let letters = letters.filter(|_| cfg.letters != 0.0);
+    let lm = fusion.words;
+    let letters = fusion.letters.filter(|_| cfg.letters != 0.0);
+    let custom = fusion
+        .custom
+        .filter(|c| !c.is_empty() && cfg.custom_bonus != 0.0);
+    let fusion = &Fusion {
+        words: lm,
+        letters,
+        custom,
+    };
     // Hypotheses share most of their text: each (letters so far, next letter) is scored once.
     let mut letter_scores: HashMap<(LetterState, char), (f32, LetterState)> = HashMap::new();
     let mut beams = vec![Beam {
@@ -219,6 +262,8 @@ pub fn decode_nbest<'a>(
         partial: String::new(),
         oov: false,
         letters: LetterState::START,
+        credit: 0.0,
+        earned: 0.0,
     }];
     let mut cands: Vec<(usize, f32)> = Vec::with_capacity(pieces.len());
     for t in 0..frames {
@@ -276,6 +321,8 @@ pub fn decode_nbest<'a>(
                     partial: b.partial.clone(),
                     oov: b.oov,
                     letters: b.letters,
+                    credit: b.credit,
+                    earned: b.earned,
                 };
                 nb.tokens.push((c16, t as u32));
                 if piece == "<unk>" {
@@ -283,23 +330,52 @@ pub fn decode_nbest<'a>(
                 } else {
                     if let Some(rest) = piece.strip_prefix('▁') {
                         if !nb.partial.is_empty() {
-                            let (s, st) =
-                                score_words(lm, cfg, nb.state, &nb.partial, nb.oov, &mut nb.raw);
-                            nb.lm += s;
+                            let (s, st) = score_words(
+                                fusion,
+                                cfg,
+                                nb.state,
+                                &nb.partial,
+                                nb.oov || nb.earned != 0.0,
+                                &mut nb.raw,
+                            );
+                            nb.lm += s - unearned(custom, &nb.partial, nb.credit - nb.earned);
                             nb.state = st;
                         }
+                        nb.credit = 0.0;
+                        nb.earned = 0.0;
                         nb.partial = rest.to_string();
                         nb.oov = false;
                     } else {
                         nb.partial.push_str(piece);
                     }
-                    if let Some(lm) = lm
-                        && !nb.oov
-                        && !nb.partial.is_empty()
-                        && !lm.is_prefix(&normalize(&nb.partial))
-                    {
-                        nb.lm += cfg.unk_penalty;
-                        nb.oov = true;
+                    let open = match (lm, custom) {
+                        _ if nb.partial.is_empty() => None,
+                        (None, None) => None,
+                        (Some(_), None) if nb.oov => None,
+                        _ => Some(normalize(&nb.partial)),
+                    };
+                    if let Some(open) = &open {
+                        let listed = custom.is_some_and(|c| c.is_prefix(open));
+                        if let Some(c) = custom {
+                            // What the word keeps whatever follows: the bonus of the longest
+                            // listed word it begins with.
+                            nb.earned = cfg.custom_bonus * c.base_letters(open) as f32;
+                            let held = match listed {
+                                true => cfg.custom_bonus * open.chars().count() as f32,
+                                false => nb.earned,
+                            };
+                            nb.lm += held - nb.credit;
+                            nb.credit = held;
+                        }
+                        if let Some(lm) = lm
+                            && !nb.oov
+                            && !listed
+                            && nb.earned == 0.0
+                            && !lm.is_prefix(open)
+                        {
+                            nb.lm += cfg.unk_penalty;
+                            nb.oov = true;
+                        }
                     }
                     if let Some(model) = letters {
                         for ch in piece.chars() {
@@ -329,11 +405,13 @@ pub fn decode_nbest<'a>(
         .iter()
         .map(|b| {
             let mut raw = b.raw;
-            let (s, st) = score_words(lm, cfg, b.state, &b.partial, b.oov, &mut raw);
+            let known = b.oov || b.earned != 0.0;
+            let (s, st) = score_words(fusion, cfg, b.state, &b.partial, known, &mut raw);
             let eos = lm.map_or(0.0, |lm| lm.score(st, EOS).0);
             raw.logp += eos;
             let acoustic = lse(b.pb, b.pnb);
-            let lm_score = b.lm + s + cfg.alpha * eos * LN10;
+            let lm_score = b.lm + s + cfg.alpha * eos * LN10
+                - unearned(custom, &b.partial, b.credit - b.earned);
             (
                 acoustic + lm_score,
                 Hypothesis {
@@ -370,10 +448,17 @@ mod tests {
             .iter()
             .map(|f| f.iter().map(|p| p.max(1e-9).ln()).collect())
             .collect();
-        decode(rows.len(), |t| &rows[t], 3, &pieces(), None, None, cfg)
-            .into_iter()
-            .map(|p| p.0)
-            .collect()
+        decode(
+            rows.len(),
+            |t| &rows[t],
+            3,
+            &pieces(),
+            &Fusion::default(),
+            cfg,
+        )
+        .into_iter()
+        .map(|p| p.0)
+        .collect()
     }
 
     #[test]
@@ -427,15 +512,11 @@ mod tests {
         let _ = std::fs::remove_file(&corpus);
         let rows = kalam();
         let run = |cfg: &BeamConfig| {
-            let path = decode(
-                rows.len(),
-                |t| &rows[t],
-                3,
-                &pieces,
-                None,
-                Some(&letters),
-                cfg,
-            );
+            let fusion = Fusion {
+                letters: Some(&letters),
+                ..Default::default()
+            };
+            let path = decode(rows.len(), |t| &rows[t], 3, &pieces, &fusion, cfg);
             text(&path, &pieces)
         };
         let without = BeamConfig {
@@ -450,6 +531,93 @@ mod tests {
         assert_eq!(run(&with), "▁कमल");
     }
 
+    /// The best text of `rows` over `pieces` (blank last) with `list` given to the search and
+    /// `bonus` for each letter of a listed word.
+    fn with_list(
+        rows: &[Vec<f32>],
+        pieces: &[&str],
+        list: &[&str],
+        lm: Option<&NgramLm>,
+        bonus: f32,
+    ) -> String {
+        let pieces: Vec<String> = pieces.iter().map(|s| s.to_string()).collect();
+        let custom = CustomWords::new(list);
+        let fusion = Fusion {
+            words: lm,
+            custom: Some(&custom),
+            ..Default::default()
+        };
+        let cfg = BeamConfig {
+            alpha: 0.0,
+            beta: 0.0,
+            letters: 0.0,
+            custom_bonus: bonus,
+            ..Default::default()
+        };
+        let path = decode(
+            rows.len(),
+            |t| &rows[t],
+            pieces.len() - 1,
+            &pieces,
+            &fusion,
+            &cfg,
+        );
+        text(&path, &pieces)
+    }
+
+    #[test]
+    fn a_listed_word_wins_a_near_tie_and_a_word_that_only_begins_like_one_does_not() {
+        let pieces = ["▁क", "म", "ल", "<blank>"];
+        let rows = kalam();
+        assert_eq!(with_list(&rows, &pieces, &[], None, 1.0), "▁कलम");
+        assert_eq!(with_list(&rows, &pieces, &["कमल"], None, 1.0), "▁कमल");
+        // "कमल" begins like the listed word and is not it: the bonus it held is given back.
+        assert_eq!(with_list(&rows, &pieces, &["कमला"], None, 1.0), "▁कलम");
+        // A word in another script changes nothing.
+        assert_eq!(with_list(&rows, &pieces, &["કમલ"], None, 1.0), "▁कलम");
+    }
+
+    #[test]
+    fn an_ending_may_follow_a_listed_word() {
+        let pieces = ["▁राम", "ने", "<blank>"];
+        let rows: Vec<Vec<f32>> = [[1.0f32, 0.0, 0.0], [0.0, 0.6, 0.4]]
+            .iter()
+            .map(|f| f.iter().map(|p| p.max(1e-9).ln()).collect())
+            .collect();
+        assert_eq!(with_list(&rows, &pieces, &[], None, 1.0), "▁रामने");
+        // The listed word must not cut the spoken word short.
+        assert_eq!(with_list(&rows, &pieces, &["राम"], None, 1.0), "▁रामने");
+        assert_eq!(with_list(&rows, &pieces, &["रामने"], None, 1.0), "▁रामने");
+    }
+
+    #[test]
+    fn a_listed_word_is_not_charged_as_unknown() {
+        let corpus = std::env::temp_dir().join(format!("sd-beam-words-{}.txt", std::process::id()));
+        std::fs::write(&corpus, "कलम है\nकलम कलम है\n").expect("write corpus");
+        let build = crate::lm::BuildConfig {
+            order: 3,
+            vocab: 10,
+            min_count: 1,
+        };
+        let (lm, _) = crate::lm::build(&corpus, &build).expect("build");
+        let _ = std::fs::remove_file(&corpus);
+        // The sound favours "कमल", which the word model does not know. The bonus is too small
+        // to pay for an unknown word.
+        let pieces = ["▁क", "म", "ल", "<blank>"];
+        let rows: Vec<Vec<f32>> = [
+            [1.0f32, 0.0, 0.0, 0.0],
+            [0.0, 0.55, 0.45, 0.0],
+            [0.0, 0.45, 0.55, 0.0],
+        ]
+        .iter()
+        .map(|f| f.iter().map(|p| p.max(1e-9).ln()).collect())
+        .collect();
+        assert_eq!(with_list(&rows, &pieces, &[], None, 1.0), "▁कमल");
+        assert_eq!(with_list(&rows, &pieces, &[], Some(&lm), 0.1), "▁कलम");
+        assert_eq!(with_list(&rows, &pieces, &["कमल"], Some(&lm), 0.1), "▁कमल");
+        assert_eq!(with_list(&rows, &pieces, &["कमला"], Some(&lm), 0.1), "▁कलम");
+    }
+
     #[test]
     fn nbest_is_sorted_and_begins_with_the_best() {
         let pieces: Vec<String> = ["▁क", "म", "ल", "<blank>"]
@@ -458,7 +626,14 @@ mod tests {
             .collect();
         let rows = kalam();
         let cfg = BeamConfig::words_only();
-        let all = decode_nbest(rows.len(), |t| &rows[t], 3, &pieces, None, None, &cfg);
+        let all = decode_nbest(
+            rows.len(),
+            |t| &rows[t],
+            3,
+            &pieces,
+            &Fusion::default(),
+            &cfg,
+        );
         let texts: Vec<String> = all.iter().map(|h| text(&h.path, &pieces)).collect();
         // 0.55·0.55; then "कम" and "कल" (the repeat collapsed) at 0.45·0.55 each; then
         // 0.45·0.45. Whatever follows goes through a token of probability 1e-9.
@@ -468,7 +643,14 @@ mod tests {
         for pair in all.windows(2) {
             assert!(pair[0].acoustic + pair[0].lm >= pair[1].acoustic + pair[1].lm);
         }
-        let best = decode(rows.len(), |t| &rows[t], 3, &pieces, None, None, &cfg);
+        let best = decode(
+            rows.len(),
+            |t| &rows[t],
+            3,
+            &pieces,
+            &Fusion::default(),
+            &cfg,
+        );
         assert_eq!(best, all[0].path);
     }
 

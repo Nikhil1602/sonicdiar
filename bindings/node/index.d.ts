@@ -38,6 +38,12 @@ export interface Transcription {
    * ("बेसिकली" becomes "basically"). Default false: every word in the sentence's own script.
    */
   english_as_english?: boolean;
+  /**
+   * Names and terms the session expects, each in the script of the language it is spoken in
+   * (['નિખિલ', 'क्वांटम']). IndicConformer writes them more often; an ending may follow a
+   * listed word. Keep the list to the words of the session.
+   */
+  custom_words?: string[];
   gpu?: boolean;
   gpu_device?: number;
   threads?: number | null;

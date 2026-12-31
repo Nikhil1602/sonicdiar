@@ -70,6 +70,7 @@ Every number here was measured, and each report describes the method and what is
 | Word error rate, Indian languages | 15.4% as the mean of 11 languages on the FLEURS test set; lowest Hindi at 6.8%, highest Tamil at 27.1%. Character error 4.6% | [Error rate](docs/error-rate.md) |
 | Language detection | Right on 99.7% of whole clips (about 13 s). For single sentences of 2 s: 92% in the Indian languages and 100% in the others | [Language identification](docs/language-identification.md) |
 | English words in English letters | In 100 written sentences each of Hindi, Gujarati and Marathi, 267 of 6,764 words were changed: no native word among them, and 3 given the wrong English word. Of the words nobody reviewed, about 1 changed word in 20 is wrong | [English words](docs/english-words.md) |
+| Names and terms | With a session's rare words listed (`custom_words`), 82% of the words outside the word model were written right on the FLEURS test set, against 51% without a list; the mean word error of the 11 Indian languages was then 12.9% | [Names and terms](docs/custom-words.md) |
 | Speaker labels, offline | 15–16% diarization error on AMI meetings, against 40.5% for a plain baseline | [M4](docs/m4-report.md) |
 | Speaker labels, live | Wrong speaker on 6.9% of transcribed speech as first shown, and 5.6% after re-clustering | [M4](docs/m4-report.md) |
 
@@ -119,7 +120,17 @@ Sources: [M2](docs/m2-report.md), [M3](docs/m3-report.md), [M4](docs/m4-report.m
 - **Most word errors are small.** Of every 100 words, 5.2 are wrong by one or two letters, 2.7 are only joined or split differently and 2.3 differ by one sign. 1.8 are a different word.
 - **Part of it is the reference text.** The references write some words in English letters, the same number as digits in one sentence and as a word in the next, and some words in two accepted spellings. No change to the engine removes those.
 
-Details are in the [M3 report](docs/m3-report.md) and the [error-rate report](docs/error-rate.md).
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/custom-words-dark.png">
+    <img src="docs/images/custom-words-light.png" width="880" alt="Words outside the 200,000-word model that are written right, in the 11 Indian languages on the FLEURS test set, by the list of names and terms the application gives: no list 51.2%; the right words listed 81.8%; the same words listed without their last letter 77.3%; 1,000 unrelated words listed 50.9%">
+  </picture>
+</p>
+
+- **A list of names and terms helps the rare words.** About 6 in 100 words are outside the word model: names, places and rare forms. Half of them come out wrong. With the session's words listed (`custom_words`), 82% are written right, and 77% when they are listed without their endings.
+- **An unrelated list costs little.** With 1,000 listed words that nobody says, the mean word error is 15.6%.
+
+Details are in the [M3 report](docs/m3-report.md), the [error-rate report](docs/error-rate.md) and [Names and terms for a session](docs/custom-words.md).
 
 ### Language detection on short sentences
 
@@ -271,6 +282,7 @@ docs/               architecture proposal, roadmap, milestone reports
 - **Mixed speech can lean towards the Indian language.** With `mixed_speech: "native"`, a sentence that could be either is written in the Indian language; clearly English sentences stay English.
 - **Urdu speech in Auto is written in Hindi script.** Choose Urdu to get Urdu script.
 - **English words inside Hindi, Gujarati and Marathi speech can be written in English.** With `english_as_english: true`, "बेसिकली ये एक ऐसी चीज है" becomes "basically ये एक ऐसी चीज है"; a word that could be either stays as it is. Without the setting, and in the other Indian languages, English words are written in the language's script.
+- **Names and terms can be listed for a session.** With `custom_words: ["નિખિલ", "क्वांटम"]`, IndicConformer writes the listed words more often, also with an ending ("રામ" covers "રામને"). Each word is listed in the script of the language it is spoken in. Whisper's languages are not affected.
 - **Spoken numbers become digits** in all 11 Indian languages.
 
 ## Build from source
@@ -393,6 +405,7 @@ Without `--gpu`, Whisper runs on the CPU.
 - `--language <code>` fixes the language instead of Auto.
 - `--no-itn` keeps spoken numbers as words.
 - `--english-words` writes the English words of a Hindi, Gujarati or Marathi sentence in English letters.
+- `--custom-words <file>` lists names and terms to expect, one to a line, in the script of the language they are spoken in.
 - `--indic-decoding rnnt` uses RNN-T instead of CTC.
 
 ### Evaluation
@@ -488,6 +501,7 @@ The plan from M2.5 on, including the cross-platform backend contract and the tes
 | [How soon the text appears](docs/live-latency.md) | The delays between speech and text, what changed, how to measure them |
 | [Word error rate of the Indian languages](docs/error-rate.md) | Where the errors came from, the letter model and number rules that lowered them, what was tried and dropped |
 | [English words in English letters](docs/english-words.md) | Writing "बेसिकली" as "basically": the setting, how a word is recognised, the measurements |
+| [Names and terms for a session](docs/custom-words.md) | Listing the words a session expects: the setting, how the search uses the list, what it gains and costs |
 | Milestone reports | [M0](docs/m0-report.md) · [M1](docs/m1-report.md) · [M2](docs/m2-report.md) · [M2.5](docs/m2.5-report.md) · [M3](docs/m3-report.md) · [M4](docs/m4-report.md) · [M6](docs/m6-report.md) · [M7](docs/m7-report.md) · [M8](docs/m8-report.md) |
 
 ## Licence
