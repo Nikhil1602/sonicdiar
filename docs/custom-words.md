@@ -168,9 +168,10 @@ A language without a letter model is searched with other weights
   "કોમ્પ્યુટિંગ કોમ્પ્યુટિંગ" in a sentence where the earlier search, with the word model alone,
   had written "ક્વોન્ટમ કમ્પ્યુટિંગ" twice. With "ક્વોન્ટમ કમ્પ્યુટિંગ" listed, the replayed session has
   the term in both places. It also has it in a third place of the same sentence, where the
-  engine wrote "કોમ્પ્યુટરની" without the list; the recording was not listened to, so that one
-  is not confirmed. The other 14 lines are unchanged, and so are the times, speakers and
-  languages of all 15.
+  engine wrote "કોમ્પ્યુટરની" without the list. The same sentence, cut from the recording and
+  decoded without a list, has "ક્વોન્ટમ કમ્પ્યુટરની" there, so "ક્વોન્ટમ" was most likely said; whether
+  the next word is "કમ્પ્યુટિંગ" or "કમ્પ્યુટર" is open, since the recording was not listened to.
+  The other 14 lines are unchanged, and so are the times, speakers and languages of all 15.
 * **With `english_as_english` as well**, the same sentence has "quantum computing" in English
   letters.
 

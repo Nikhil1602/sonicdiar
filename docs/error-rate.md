@@ -298,9 +298,19 @@ The same sorting, on the output of the engine now:
   lines in Indian languages) were replayed through the engine with the letter models and
   with the word models alone. The lines, their times, speakers and languages are the same;
   the text differs in 31 lines. There is no reference text for them. Read side by side,
-  three words with a doubled vowel sign are now written properly, and in one sentence an
-  English term in Gujarati letters was lost ("ક્વોન્ટમ કમ્પ્યુટિંગ" became "કોમ્પ્યુટિંગ"), which a
-  list of the session's terms brings back.
+  three words with a doubled vowel sign are now written properly, and one Gujarati sentence
+  lost the English term "ક્વોન્ટમ" (quantum) twice.
+- **English terms are not lost in general.** The Hindi, Gujarati and Marathi test references
+  have 283 English words in the language's letters, as `sd_asr::latin` recognises them. The
+  search with the letter model writes 208 of them right, and so does the search with the
+  word model alone (dev: 218 and 219 of 292). In the replayed sessions both wrote the same
+  14 English words in Hindi, and in Gujarati the only one lost is "ક્વોન્ટમ" in that sentence.
+- **That sentence is a word left out at the margin.** Cut from the recording and decoded
+  outside the session, a slightly larger word bonus or letter bonus brings the word back,
+  and no such setting is better on both dev and test than the one in use (dev 14.35% to
+  14.43%, test 15.43% to 15.53%). The engine does not lean towards leaving words out: it
+  writes 99.6% of the reference's number of words on dev and 100.2% on test. A list of the
+  session's terms brings the word back ([custom-words.md](custom-words.md)).
 - **Joined words.** Gujarati, Odia and Telugu now join more words than before (Gujarati 3.0%
   of its words, from 2.4%). A larger bonus per word was tried for Gujarati and Odia and did
   not lower their error rate on dev.
