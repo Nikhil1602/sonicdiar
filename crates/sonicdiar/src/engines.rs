@@ -34,7 +34,7 @@ pub struct IndicOptions {
     pub lm_letter_bonus: Option<f32>,
     /// Write spoken numbers as digits where a verified number table exists.
     pub numbers_as_digits: bool,
-    /// Write the English words of a Hindi, Gujarati or Marathi sentence in English letters
+    /// Write the English words of a sentence in an Indian language in English letters
     /// (`sd_asr::latin`).
     pub english_as_english: bool,
     /// Names and terms the session expects, in the script of the language they are spoken

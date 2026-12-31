@@ -875,12 +875,12 @@ function renderCompactNote() {
     : "Off: IndicConformer takes about 2.6 GB of memory.";
 }
 
-/// Whether the English words of a Hindi, Gujarati or Marathi sentence are written in English letters.
+/// Whether the English words of a sentence in an Indian language are written in English letters.
 function englishWords() { return $("indic").checked && $("english").checked; }
 
 function renderEnglishNote() {
   $("english-note").textContent = !$("indic").checked ? "Needs IndicConformer."
-    : $("english").checked ? "In Hindi, Gujarati and Marathi sentences: “basically ये एक ऐसी चीज है”. A word that could be either stays as it is."
+    : $("english").checked ? "In sentences of the Indian languages: “basically ये एक ऐसी चीज है”. A word that could be either stays as it is."
     : "Off: every word is written in the letters of the sentence’s language (“बेसिकली”).";
 }
 

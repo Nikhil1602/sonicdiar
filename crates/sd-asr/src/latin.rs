@@ -1,8 +1,8 @@
 //! English words written in Indian letters, written back in English ("बेसिकली" → "basically").
 //!
 //! IndicConformer writes everything it hears in the script of the sentence's language, so the
-//! English words of a Hindi, Gujarati or Marathi sentence come out in Devanagari or Gujarati
-//! letters. This module recognises them by sound:
+//! English words of a Hindi or a Tamil sentence come out in Devanagari or Tamil letters. This
+//! module recognises them by sound, in the eleven Indian languages ([`SUPPORTED`]):
 //!
 //! * a word in Indian letters becomes a **sound key** ([`indic_key`]): its consonants and
 //!   vowels in a small alphabet. Letters that English words are never written with (aspirates,
@@ -20,8 +20,12 @@
 //!   that sound like an English word ("बनाना", "परिवार") and are never changed, and of
 //!   spellings that are always written as one English word (short words such as "टाइम", and
 //!   words the sound alone gets wrong, such as "लेटर": letter, not later);
-//! * Gujarati and Marathi write case endings onto the noun; the ending is kept in its own
-//!   letters ("મીટિંગમાં" → "meetingમાં").
+//! * languages that write case endings onto the noun keep the ending in its own letters
+//!   ("મીટિંગમાં" → "meetingમાં").
+//!
+//! Hindi, Gujarati and Marathi are handled here. The other eight scripts, each with its own
+//! way of writing English sounds and stricter limits on short and rare words, are in
+//! [`more`].
 //!
 //! How well this works, and what it leaves alone, is measured in docs/english-words.md.
 
@@ -36,9 +40,31 @@ const ENGLISH: &str = include_str!("../data/latin/english.tsv");
 const HINDI: &str = include_str!("../data/latin/hi.tsv");
 const GUJARATI: &str = include_str!("../data/latin/gu.tsv");
 const MARATHI: &str = include_str!("../data/latin/mr.tsv");
+const PUNJABI: &str = include_str!("../data/latin/pa.tsv");
+const BENGALI: &str = include_str!("../data/latin/bn.tsv");
+const ODIA: &str = include_str!("../data/latin/or.tsv");
+const KANNADA: &str = include_str!("../data/latin/kn.tsv");
+const TELUGU: &str = include_str!("../data/latin/te.tsv");
+const MALAYALAM: &str = include_str!("../data/latin/ml.tsv");
+const TAMIL: &str = include_str!("../data/latin/ta.tsv");
+const URDU: &str = include_str!("../data/latin/ur.tsv");
+
+mod more;
 
 /// Languages with a reviewed word list. Other languages are returned unchanged.
-pub const SUPPORTED: [Language; 3] = [Language::Hindi, Language::Gujarati, Language::Marathi];
+pub const SUPPORTED: [Language; 11] = [
+    Language::Hindi,
+    Language::Gujarati,
+    Language::Marathi,
+    Language::Punjabi,
+    Language::Bengali,
+    Language::Odia,
+    Language::Kannada,
+    Language::Telugu,
+    Language::Malayalam,
+    Language::Tamil,
+    Language::Urdu,
+];
 
 /// Costs are counted in twentieths, so that sums compare exactly.
 type Cost = u32;
@@ -73,7 +99,9 @@ fn joiner(ch: char) -> bool {
 
 /// A letter or sign of the language's script.
 fn letter(ch: char, language: Language) -> bool {
-    base(language).is_some_and(|b| (b..b + 0x80).contains(&(ch as u32))) || joiner(ch)
+    base(language).is_some_and(|b| (b..b + 0x80).contains(&(ch as u32)))
+        || more::rules(language).is_some_and(|r| more::letter(ch, r))
+        || joiner(ch)
 }
 
 fn consonant(o: u32) -> Option<u8> {
@@ -133,6 +161,9 @@ fn is_vowel(c: u8) -> bool {
 /// (sh) `s h z`. Vowels: `a` (the unwritten vowel) `A i I u U e E` (a of "bank") `o O` (o of
 /// "doctor"). English keys add `x` (a weak vowel), `q` (a weak i) and `Z` (the s of "vision").
 pub fn indic_key(word: &str, language: Language) -> Option<String> {
+    if let Some(rules) = more::rules(language) {
+        return more::key(word, language, rules);
+    }
     let base = base(language)?;
     let deva = base == 0x0900;
     let mut offs: Vec<u32> = Vec::with_capacity(word.len() / 3);
@@ -604,13 +635,51 @@ const MARATHI_ENDINGS: [&str; 12] = [
     "शी",
 ];
 
-/// The spelling used for look-ups: no zero-width joiners, nukta letters in one form.
-fn clean(word: &str) -> String {
-    word.chars().filter(|c| !joiner(*c)).nfc().collect()
+/// Malayalam's letter for this consonant at the end of a syllable.
+fn malayalam_final(c: char) -> Option<char> {
+    Some(match c {
+        '\u{d23}' => '\u{d7a}',
+        '\u{d28}' => '\u{d7b}',
+        '\u{d30}' => '\u{d7c}',
+        '\u{d32}' => '\u{d7d}',
+        '\u{d33}' => '\u{d7e}',
+        _ => return None,
+    })
+}
+
+/// The spelling used for look-ups: no zero-width joiners, nukta letters in one form, and one
+/// encoding of Malayalam's final consonants and of its "nt".
+fn clean(word: &str, language: Language) -> String {
+    if language != Language::Malayalam {
+        return word.chars().filter(|c| !joiner(*c)).nfc().collect();
+    }
+    let chars: Vec<char> = word.chars().collect();
+    let mut out = String::with_capacity(word.len());
+    let mut i = 0;
+    while i < chars.len() {
+        // a consonant, the vowel-less sign and a joiner: the old spelling of a final consonant
+        let old = chars.get(i + 1) == Some(&'\u{d4d}') && chars.get(i + 2) == Some(&'\u{200d}');
+        match malayalam_final(chars[i]).filter(|_| old) {
+            Some(f) => {
+                out.push(f);
+                i += 3;
+            }
+            None => {
+                if !joiner(chars[i]) {
+                    out.push(chars[i]);
+                }
+                i += 1;
+            }
+        }
+    }
+    out.replace("\u{d28}\u{d4d}\u{d31}", "\u{d7b}\u{d4d}\u{d31}")
+        .replace("\u{d7b}\u{d31}", "\u{d7b}\u{d4d}\u{d31}")
+        .nfc()
+        .collect()
 }
 
 impl Lists {
-    fn parse(table: &'static str, endings: &'static [&'static str]) -> Self {
+    fn parse(table: &'static str, endings: &'static [&'static str], language: Language) -> Self {
         let mut native = HashSet::new();
         let mut fixed = HashMap::new();
         for line in table.lines() {
@@ -619,10 +688,10 @@ impl Lists {
             }
             match line.split_once('\t') {
                 Some((word, english)) => {
-                    fixed.insert(clean(word), english);
+                    fixed.insert(clean(word, language), english);
                 }
                 None => {
-                    native.insert(clean(line));
+                    native.insert(clean(line, language));
                 }
             }
         }
@@ -634,17 +703,23 @@ impl Lists {
     }
 
     fn get(language: Language) -> Option<&'static Lists> {
-        static HI: OnceLock<Lists> = OnceLock::new();
-        static GU: OnceLock<Lists> = OnceLock::new();
-        static MR: OnceLock<Lists> = OnceLock::new();
-        match language {
-            Language::Hindi => Some(HI.get_or_init(|| Lists::parse(HINDI, &[]))),
-            Language::Gujarati => {
-                Some(GU.get_or_init(|| Lists::parse(GUJARATI, &GUJARATI_ENDINGS)))
-            }
-            Language::Marathi => Some(MR.get_or_init(|| Lists::parse(MARATHI, &MARATHI_ENDINGS))),
-            _ => None,
-        }
+        static TABLES: [OnceLock<Lists>; 11] = [const { OnceLock::new() }; 11];
+        let (slot, table, endings): (usize, &'static str, &'static [&'static str]) = match language
+        {
+            Language::Hindi => (0, HINDI, &[]),
+            Language::Gujarati => (1, GUJARATI, &GUJARATI_ENDINGS),
+            Language::Marathi => (2, MARATHI, &MARATHI_ENDINGS),
+            Language::Punjabi => (3, PUNJABI, &[]),
+            Language::Bengali => (4, BENGALI, &[]),
+            Language::Odia => (5, ODIA, &[]),
+            Language::Kannada => (6, KANNADA, &[]),
+            Language::Telugu => (7, TELUGU, &[]),
+            Language::Malayalam => (8, MALAYALAM, &[]),
+            Language::Tamil => (9, TAMIL, &[]),
+            Language::Urdu => (10, URDU, &[]),
+            _ => return None,
+        };
+        Some(TABLES[slot].get_or_init(|| Lists::parse(table, endings, language)))
     }
 }
 
@@ -681,7 +756,10 @@ pub fn warm() {
 /// ending kept in its own letters), or `None` to leave it.
 pub fn word(word: &str, language: Language) -> Option<String> {
     let lists = Lists::get(language)?;
-    let w = clean(word);
+    let w = clean(word, language);
+    if let Some(rules) = more::rules(language) {
+        return more::word(&w, language, rules, lists, more::marked(word, rules));
+    }
     match whole(&w, language, lists) {
         Whole::Keep => return None,
         Whole::Write(e) => return Some(e.to_string()),
@@ -700,7 +778,7 @@ pub fn word(word: &str, language: Language) -> Option<String> {
     None
 }
 
-/// `text` with the English words of a Hindi, Gujarati or Marathi sentence written in English
+/// `text` with the English words of a sentence in an Indian language written in English
 /// letters. Words keep their place and count; punctuation around a word stays; a word joined
 /// to digits or to letters of another script is left alone. Other languages: unchanged.
 pub fn rewrite(text: &str, language: Language) -> String {
@@ -738,10 +816,12 @@ pub fn rewrite(text: &str, language: Language) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use Language::{Gujarati, Hindi, Marathi, Tamil};
+    use Language::{
+        Bengali, Gujarati, Hindi, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil, Telugu, Urdu,
+    };
 
     fn key(w: &str, l: Language) -> Option<String> {
-        indic_key(&clean(w), l)
+        indic_key(&clean(w, l), l)
     }
 
     /// Values from the reference implementation the rules were developed with
@@ -826,6 +906,97 @@ mod tests {
         for (a, b, l, derived, want) in cases {
             assert_eq!(cost(a, b, l, derived), want, "{a} as {b}");
         }
+    }
+
+    /// The other eight languages (latin/more.rs); values from the reference implementation
+    /// they were developed with (target/eval/latin2).
+    #[test]
+    fn sound_keys_of_the_other_scripts() {
+        // Gurmukhi does not write clusters
+        assert_eq!(key("ਸਕੂਲ", Punjabi).as_deref(), Some("sakUl"));
+        assert_eq!(key("ਜ਼ੋਨ", Punjabi).as_deref(), Some("zon"));
+        // ya-phala and aa: the a of "bank"; bh is written for v
+        assert_eq!(key("ব্যাংক", Bengali).as_deref(), Some("bEnk"));
+        assert_eq!(key("ড্রাইভার", Bengali).as_deref(), Some("DrAivAr"));
+        assert_eq!(key("ବ୍ୟାଙ୍କ", Odia).as_deref(), Some("bEnk"));
+        // a doubled letter is one sound; the u that ends a borrowed word is kept in the key
+        assert_eq!(key("ಬಸ್ಸು", Kannada).as_deref(), Some("basu"));
+        assert_eq!(key("పోలీసు", Telugu).as_deref(), Some("polIsu"));
+        // both spellings of "nt"
+        assert_eq!(key("സെൻ്റർ", Malayalam).as_deref(), Some("senTar"));
+        assert_eq!(key("സെന്റർ", Malayalam).as_deref(), Some("senTar"));
+        // one Tamil letter stands for k and g (K), t and d (1), p and b (P)
+        assert_eq!(key("காங்கிரஸ்", Tamil).as_deref(), Some("KAnKiras"));
+        // Urdu: short vowels are not written; W and Y are the letters waw and ye
+        assert_eq!(key("کمپیوٹر", Urdu).as_deref(), Some("kmpyWTr"));
+        assert_eq!(key("اسکول", Urdu).as_deref(), Some("@skWl"));
+        // a word written with its vowel marks is Arabic
+        assert_eq!(key("بَيْنَكَ", Urdu), None);
+    }
+
+    #[test]
+    fn the_other_scripts() {
+        for (w, l, want) in [
+            ("ਪੁਲਿਸ", Punjabi, "police"),
+            ("ਕੰਪਨੀ", Punjabi, "company"),
+            ("ড্রাইভার", Bengali, "driver"),
+            ("ଷ୍ଟେସନ", Odia, "station"),
+            ("ಪೋಲಿಸ್", Kannada, "police"),
+            ("ಬಸ್ಸು", Kannada, "bus"),
+            ("పోలీసు", Telugu, "police"),
+            ("സിവിൽ", Malayalam, "civil"),
+            ("காங்கிரஸ்", Tamil, "congress"),
+            ("کمپیوٹر", Urdu, "computer"),
+            // endings stay in their own letters; one that opens with a vowel sign is written
+            // with its own letter
+            ("অফিসের", Bengali, "office-এর"),
+            ("স্কুলে", Bengali, "school-এ"),
+            ("পার্টির", Bengali, "partyর"),
+            ("ସ୍କୁଲର", Odia, "schoolର"),
+            ("ಬ್ಯಾಂಕಿಗೆ", Kannada, "bankಗೆ"),
+            ("ಪಾರ್ಟಿಗೆ", Kannada, "partyಗೆ"),
+            ("కార్లు", Telugu, "carలు"),
+            ("ബാങ്കിൽ", Malayalam, "bankൽ"),
+            ("കമ്മീഷനിലും", Malayalam, "commissionലും"),
+            ("கார்களை", Tamil, "carகளை"),
+            ("ஸ்டோரில்", Tamil, "storeஇல்"),
+            // a word in -er, not a stem and the Odia genitive
+            ("ଡ୍ରାଇଭର", Odia, "driver"),
+            // unless the writer marked where the stem ends, or the list says so
+            ("ଟ୍ୱିଟ୍\u{200c}ର", Odia, "tweetର"),
+            ("ବ୍ୟାଙ୍କ୍\u{200c}ର", Odia, "bankର"),
+            ("ପ୍ରୋଜେକ୍ଟର", Odia, "projectର"),
+        ] {
+            assert_eq!(word(w, l).as_deref(), Some(want), "{w}");
+        }
+        for (w, l) in [
+            ("ਸਵੇਰ", Punjabi),
+            ("সকাল", Bengali),
+            ("সোনার", Bengali),   // "of gold", not "sonar"
+            ("ব্যাংককে", Bengali), // "in Bangkok", not "bank" and an ending
+            ("ଲୋକର", Odia),      // "of people", not "locker"
+            ("ಬೆಂಕಿಗೆ", Kannada),   // "to the fire", not "bank" and an ending
+            ("వరకు", Telugu),
+            ("കാട്ടിൽ", Malayalam), // "in the forest", not "cattle"
+            ("അതെനിക്ക്", Malayalam),
+            ("பாடல்", Tamil),
+            ("காலம்", Tamil),
+            ("டவுன்", Tamil), // three consonants: Tamil letters leave too many readings
+            ("برابری", Urdu),
+            // a rarer word stands in the way of a commoner one
+            ("ಕ್ರೂಸ್", Kannada), // "cruise" or "crews"
+            ("ଭୋଟର", Odia),   // "voter" or "water"
+        ] {
+            assert_eq!(word(w, l), None, "{w}");
+        }
+        assert_eq!(
+            rewrite("\"বুশের মুখপাত্র অফিসের ড্রাইভার।", Bengali),
+            "\"বুশের মুখপাত্র office-এর driver।"
+        );
+        assert_eq!(
+            rewrite("پولیس نے کمپیوٹر، بینک۔", Urdu),
+            "police نے computer، bank۔"
+        );
     }
 
     #[test]
@@ -951,8 +1122,9 @@ mod tests {
         );
         // spaces are kept as they are; words already in English are not touched
         assert_eq!(rewrite(" मीटिंग  today ", Hindi), " meeting  today ");
-        // languages without a list
+        // another language's letters; languages without a list
         assert_eq!(rewrite("बेसिकली", Tamil), "बेसिकली");
+        assert_eq!(rewrite("बेसिकली", Language::French), "बेसिकली");
         assert_eq!(rewrite("basically", Language::English), "basically");
     }
 
@@ -961,7 +1133,8 @@ mod tests {
     #[test]
     fn arbitrary_text_keeps_its_words() {
         let pool: Vec<char> =
-            "कखगटडतनपबमयरलवशसहज़ािीुूेैोौॉॅ्ंँःअआइईऑएकબિઝનેસમીટંગઓફ઼્ા abcXYZ019.,!?\"()।॥-\u{200c}\u{200d}  "
+            "कखगटडतनपबमयरलवशसहज़ािीुूेैोौॉॅ्ंँःअआइईऑएकબિઝનેસમીટંગઓફ઼્ા\
+             ਸਕੂਲਬੈਂਕੱਜ਼অফিসেরব্যাংকଷ୍ଟେସନରಬ್ಯಾಂಕಿಗೆకార్లుബാങ്കിൽൻ്റகார்களைاسکولبینکَ abcXYZ019.,!?\"()।॥-،۔\u{200c}\u{200d}  "
                 .chars()
                 .collect();
         let mut seed = 0x2545_f491_4f6c_dd1d_u64;
@@ -971,12 +1144,12 @@ mod tests {
             seed ^= seed << 17;
             seed
         };
-        for round in 0..20_000 {
+        for round in 0..60_000 {
             let len = (next() % 24) as usize;
             let text: String = (0..len)
                 .map(|_| pool[(next() % pool.len() as u64) as usize])
                 .collect();
-            let l = SUPPORTED[round % 3];
+            let l = SUPPORTED[round % SUPPORTED.len()];
             let out = rewrite(&text, l);
             assert_eq!(
                 out.split(' ').count(),
@@ -989,9 +1162,9 @@ mod tests {
         }
     }
 
-    /// About 1,950 words of the three languages (frequent words that change, words with endings,
-    /// words that must not change, and the hand-written check lists) with the output of the
-    /// reference implementation.
+    /// About 4,200 words of the eleven languages (frequent words that change, words with
+    /// endings, words that must not change, and the hand-written check lists) with the output
+    /// of the reference implementation.
     #[test]
     fn agrees_with_the_reference_on_the_expected_words() {
         let mut n = 0;
@@ -1005,7 +1178,7 @@ mod tests {
             assert_eq!(got, want, "{code} {w}");
             n += 1;
         }
-        assert!(n > 1900, "{n}");
+        assert!(n > 4200, "{n}");
     }
 
     /// The same on any list: `SD_LATIN_EXPECTED=<file> cargo test -p sd-asr latin -- --ignored`
@@ -1033,6 +1206,53 @@ mod tests {
         assert!(wrong.is_empty(), "{:#?}", &wrong[..wrong.len().min(20)]);
     }
 
+    /// Sentences: `SD_LATIN_SENTENCES=<file> cargo test -p sd-asr latin -- --ignored` (lines of
+    /// language code, text, text as rewritten).
+    #[test]
+    #[ignore = "needs SD_LATIN_SENTENCES"]
+    fn agrees_with_a_reference_file_of_sentences() {
+        let path = std::env::var("SD_LATIN_SENTENCES").expect("SD_LATIN_SENTENCES");
+        let text = std::fs::read_to_string(path).unwrap();
+        let (mut n, mut differ) = (0, 0);
+        // language -> (words, seconds), to print what a word costs
+        let mut cost: Vec<(Language, usize, f64)> = Vec::new();
+        for l in SUPPORTED {
+            let _ = rewrite("क", l); // load the tables outside the timing
+        }
+        for line in text.lines() {
+            let mut cols = line.split('\t');
+            let (Some(code), Some(t), Some(want)) = (cols.next(), cols.next(), cols.next()) else {
+                continue;
+            };
+            let l = Language::from_code(code).unwrap();
+            let start = std::time::Instant::now();
+            let got = rewrite(t, l);
+            let took = start.elapsed().as_secs_f64();
+            let words = t.split(' ').count();
+            assert_eq!(got.split(' ').count(), words, "{t}");
+            match cost.iter_mut().find(|c| c.0 == l) {
+                Some(c) => (c.1, c.2) = (c.1 + words, c.2 + took),
+                None => cost.push((l, words, took)),
+            }
+            n += 1;
+            if got != want {
+                differ += 1;
+                if differ <= 20 {
+                    println!("{code}\n  {t}\n  reference: {want}\n  here:      {got}");
+                }
+            }
+        }
+        for (l, words, seconds) in cost {
+            println!(
+                "{}: {words} words, {:.1} microseconds a word",
+                l.code(),
+                1e6 * seconds / words as f64
+            );
+        }
+        println!("{n} sentences, {differ} differ");
+        assert_eq!(differ, 0);
+    }
+
     #[test]
     fn the_word_table_is_well_formed() {
         let en = English::get();
@@ -1041,6 +1261,7 @@ mod tests {
         for line in ENGLISH.lines() {
             let cols: Vec<&str> = line.split('\t').collect();
             assert_eq!(cols.len(), 4, "{line}");
+            assert!(!cols[0].contains(char::is_whitespace), "{line}");
             assert!(cols[2] == "0" || cols[2] == "1", "{line}");
             for k in cols[3].split(',') {
                 assert!(
@@ -1052,10 +1273,17 @@ mod tests {
         }
         for l in SUPPORTED {
             let lists = Lists::get(l).unwrap();
-            assert!(lists.native.len() > 50 && lists.fixed.len() > 40);
+            assert!(lists.native.len() > 20 && lists.fixed.len() > 40);
             for (w, e) in &lists.fixed {
                 assert!(!lists.native.contains(w), "{w} is in both lists");
-                assert!(e.is_ascii() && !e.is_empty(), "{w}");
+                // an English word, and for some an ending in the language's letters
+                assert!(e.starts_with(|c: char| c.is_ascii_alphabetic()), "{w}");
+                assert!(e.chars().all(|c| c.is_ascii() || letter(c, l)), "{w}");
+                // one written word stays one word: counts and timings do not change
+                assert!(
+                    !e.contains(char::is_whitespace),
+                    "{w} is written as two words"
+                );
                 assert!(w.chars().all(|c| letter(c, l)), "{w}");
             }
             for w in &lists.native {

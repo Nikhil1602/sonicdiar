@@ -135,7 +135,7 @@ pub struct IndicOpts {
     /// verified number table exists).
     #[arg(long)]
     pub no_itn: bool,
-    /// Write the English words of a Hindi, Gujarati or Marathi sentence in English letters
+    /// Write the English words of a sentence in an Indian language in English letters
     /// ("बेसिकली" becomes "basically"). Off by default, so that error rates are measured on
     /// the model's own output.
     #[arg(long)]

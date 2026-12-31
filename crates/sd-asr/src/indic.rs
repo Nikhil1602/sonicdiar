@@ -114,7 +114,7 @@ pub struct IndicConfig {
     pub lm: Option<IndicLm>,
     /// Write spoken numbers as digits where a verified number table exists ([`crate::itn`]).
     pub itn: Option<crate::itn::ItnConfig>,
-    /// Write the English words of a Hindi, Gujarati or Marathi sentence in English letters
+    /// Write the English words of a sentence in an Indian language in English letters
     /// ("बेसिकली" → "basically", see [`crate::latin`]). Off by default: the model's own output,
     /// which the published error rates were measured on, writes every word in the language's
     /// script.

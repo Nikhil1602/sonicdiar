@@ -198,14 +198,14 @@ pub(crate) fn asr_plan(t: &Transcription, indic_installed: bool) -> Result<AsrPl
         0.0 // only Indian languages can be chosen: nothing to lean between
     };
     // English words in English letters: done on IndicConformer's text, for the languages with a
-    // reviewed word list.
+    // reviewed word list (all eleven Indian languages).
     if t.english_as_english
         && !(indic
             && (named.is_empty() || named.iter().any(|l| sd_asr::latin::SUPPORTED.contains(l))))
     {
         warnings.push(
-            "english_as_english has no effect: it needs IndicConformer and Hindi, Gujarati or \
-             Marathi among the session's languages"
+            "english_as_english has no effect: it needs IndicConformer and an Indian language \
+             among the session's languages"
                 .into(),
         );
     }
@@ -784,10 +784,12 @@ mod tests {
             r#"{"languages": ["hi", "en"], "english_as_english": true}"#,
             r#"{"language": "gu", "english_as_english": true}"#,
             r#"{"languages": ["mr", "ta"], "english_as_english": true}"#,
+            r#"{"languages": ["ta", "en"], "english_as_english": true}"#,
+            r#"{"language": "ur", "english_as_english": true}"#,
         ] {
             assert!(!said(&asr_plan(&t(json), true).unwrap()), "{json}");
         }
-        // no IndicConformer, or no language with a word list
+        // no IndicConformer, or no Indian language
         assert!(said(
             &asr_plan(
                 &t(r#"{"languages": ["hi", "en"], "english_as_english": true}"#),
@@ -797,7 +799,7 @@ mod tests {
         ));
         assert!(said(
             &asr_plan(
-                &t(r#"{"languages": ["ta", "en"], "english_as_english": true}"#),
+                &t(r#"{"languages": ["fr", "en"], "english_as_english": true}"#),
                 true
             )
             .unwrap()

@@ -69,7 +69,7 @@ Every number here was measured, and each report describes the method and what is
 | Word error rate, English, Spanish, French | 4.5%, 3.2% and 6.0% on the FLEURS test set; Chinese 8.2% per character | [M3](docs/m3-report.md) |
 | Word error rate, Indian languages | 15.4% as the mean of 11 languages on the FLEURS test set; lowest Hindi at 6.8%, highest Tamil at 27.1%. Character error 4.6% | [Error rate](docs/error-rate.md) |
 | Language detection | Right on 99.7% of whole clips (about 13 s). For single sentences of 2 s: 92% in the Indian languages and 100% in the others | [Language identification](docs/language-identification.md) |
-| English words in English letters | In 100 written sentences each of Hindi, Gujarati and Marathi, 267 of 6,764 words were changed: no native word among them, and 3 given the wrong English word. Of the words nobody reviewed, about 1 changed word in 20 is wrong | [English words](docs/english-words.md) |
+| English words in English letters | In 200 written sentences each of the 11 Indian languages, 1,756 of 42,574 words were changed: no native word among them, and 26 given the wrong English word, most of them names. Of the words nobody reviewed, about 1 changed word in 25 is wrong | [English words](docs/english-words.md) |
 | Names and terms | With a session's rare words listed (`custom_words`), 82% of the words outside the word model were written right on the FLEURS test set, against 51% without a list; the mean word error of the 11 Indian languages was then 12.9% | [Names and terms](docs/custom-words.md) |
 | IndicConformer in less memory | The compact copy of the model (8-bit weights, `indic_compact`) takes 0.9 GB of memory where the published model takes 2.6 GB, and 0.051 s of computing per second of speech where it takes 0.072 s. Its mean word error on the FLEURS test set is 15.4%, the same as the published model's | [Compact model](docs/compact-model.md) |
 | Speaker labels, offline | 15–16% diarization error on AMI meetings, against 40.5% for a plain baseline | [M4](docs/m4-report.md) |
@@ -132,7 +132,18 @@ Sources: [M2](docs/m2-report.md), [M3](docs/m3-report.md), [M4](docs/m4-report.m
 - **A list of names and terms helps the rare words.** About 6 in 100 words are outside the word model: names, places and rare forms. Half of them come out wrong. With the session's words listed (`custom_words`), 82% are written right, and 77% when they are listed without their endings.
 - **An unrelated list costs little.** With 1,000 listed words that nobody says, the mean word error is 15.6%.
 
-Details are in the [M3 report](docs/m3-report.md), the [error-rate report](docs/error-rate.md) and [Names and terms for a session](docs/custom-words.md).
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/english-words-dark.png">
+    <img src="docs/images/english-words-light.png" width="880" alt="Share of the words of written sentences that are recognised as English and written in English letters, by language, on 200 FLEURS reference sentences each: Tamil 2.1%, Bengali 3.1%, Urdu 3.2%, Punjabi 3.3%, Marathi 3.6%, Hindi 4.1%, Kannada 4.1%, Odia 4.2%, Gujarati 5.2%, Malayalam 6.5%, Telugu 7.1%. 1,756 of 42,574 words changed; none was a native word and 26 were given the wrong English word.">
+  </picture>
+</p>
+
+- **English words can be written in English letters.** With `english_as_english`, about 4 in 100 words of written text come out in English letters, from 2 in Tamil to 7 in Telugu. Tamil is low on purpose: one Tamil letter stands for several sounds, so short words are left alone.
+- **It leaves native words alone.** In 2,200 written sentences no native word was changed. 26 of the 1,756 changed words were given the wrong English word, most of them names: Texas was written "taxes".
+- **Words nobody reviewed are wrong more often.** Each language has a reviewed list of its most frequent words of this kind. Beyond that list, about 1 changed word in 25 is wrong.
+
+Details are in the [M3 report](docs/m3-report.md), the [error-rate report](docs/error-rate.md), [Names and terms for a session](docs/custom-words.md) and [English words in English letters](docs/english-words.md).
 
 ### IndicConformer in less memory
 
@@ -301,7 +312,7 @@ docs/               architecture proposal, roadmap, milestone reports
 - **Auto is the default.** The two engines decide together whether a sentence is in an Indian language. IndicConformer then picks which one, and Whisper picks among the others. A per-meeting language memory steadies the choice, and naming the meeting's languages (`languages`) narrows it.
 - **Mixed speech can lean towards the Indian language.** With `mixed_speech: "native"`, a sentence that could be either is written in the Indian language; clearly English sentences stay English.
 - **Urdu speech in Auto is written in Hindi script.** Choose Urdu to get Urdu script.
-- **English words inside Hindi, Gujarati and Marathi speech can be written in English.** With `english_as_english: true`, "बेसिकली ये एक ऐसी चीज है" becomes "basically ये एक ऐसी चीज है"; a word that could be either stays as it is. Without the setting, and in the other Indian languages, English words are written in the language's script.
+- **English words inside Indian-language speech can be written in English.** With `english_as_english: true`, "बेसिकली ये एक ऐसी चीज है" becomes "basically ये एक ऐसी चीज है", in all 11 Indian languages. A word that could be either stays as it is, and an ending written onto the word stays in its own letters ("ಬ್ಯಾಂಕಿಗೆ" becomes "bankಗೆ"). Names are not recognised, so a name that sounds like an English word can come out as that word. Without the setting, English words are written in the language's script.
 - **Names and terms can be listed for a session.** With `custom_words: ["નિખિલ", "क्वांटम"]`, IndicConformer writes the listed words more often, also with an ending ("રામ" covers "રામને"). Each word is listed in the script of the language it is spoken in. Whisper's languages are not affected.
 - **Spoken numbers become digits** in all 11 Indian languages.
 - **IndicConformer can run in a third of the memory.** With `indic_compact: true` it loads its compact copy, which has to be made once on the machine ([Models](#models)).
@@ -437,7 +448,7 @@ Without `--gpu`, Whisper runs on the CPU.
 - `--diarize` adds speaker labels (per source) and revisions to the transcripts. A final is split where the speaker changes, and overlapped speech is marked (`--no-overlap` turns that off).
 - `--language <code>` fixes the language instead of Auto.
 - `--no-itn` keeps spoken numbers as words.
-- `--english-words` writes the English words of a Hindi, Gujarati or Marathi sentence in English letters.
+- `--english-words` writes the English words of a sentence in an Indian language in English letters.
 - `--custom-words <file>` lists names and terms to expect, one to a line, in the script of the language they are spoken in.
 - `--indic-compact` loads IndicConformer's compact copy (0.9 GB of memory where the published model takes 2.6 GB).
 - `--indic-decoding rnnt` uses RNN-T instead of CTC.

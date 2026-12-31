@@ -113,7 +113,7 @@ processing on and no transcription. Unknown fields are an error, so typos are ca
 | `indic_lm` | `null` | Directory of language models for IndicConformer: a word model `<code>.bin` per language and, where it is there, a letter model `<code>.letters.bin` beside it. A language with a word model and no letter model is transcribed with more errors, and the session says so in a `warning` when it starts. `null`: `<models_dir>/lm` when it exists. `"none"`: no language model. |
 | `partials` | `true` | `partial` events while someone speaks. |
 | `numbers_as_digits` | `true` | Spoken numbers as digits (Indian languages). |
-| `english_as_english` | `false` | The English words of a Hindi, Gujarati or Marathi sentence in English letters: "बेसिकली ये एक ऐसी चीज है" becomes "basically ये एक ऐसी चीज है". Words are recognised by sound against an English dictionary, with a reviewed list of native words per language; a word that could be either stays as it is. Word counts and timings do not change. Off by default, because it changes the engine's text (the published error rates were measured without it). Needs IndicConformer. See [english-words.md](english-words.md). |
+| `english_as_english` | `false` | The English words of a sentence in any of the 11 Indian languages in English letters: "बेसिकली ये एक ऐसी चीज है" becomes "basically ये एक ऐसी चीज है", "অফিসের" becomes "office-এর". Words are recognised by sound against an English dictionary, with a reviewed list of native words per language; a word that could be either stays as it is. Word counts and timings do not change. Off by default, because it changes the engine's text (the published error rates were measured without it). Needs IndicConformer. See [english-words.md](english-words.md). |
 | `custom_words` | `[]` | Names and terms the session expects, each in the script of the language it is spoken in: `["નિખિલ", "क्वांटम"]`. IndicConformer then writes them more often, also with an ending ("રામ" covers "રામને"). With the right words listed, 82% of the words outside the word model were written right on the FLEURS test set, against 51% without a list. A word in Latin letters cannot match, and Whisper's languages are not affected. Keep the list to the words of the session: a long list also writes its words where they were not said, and the session says so in a `warning` above 1,000 entries ([custom-words.md](custom-words.md)). |
 | `gpu`, `gpu_device` | `false`, `0` | Whisper on the GPU (GPU builds only). |
 | `threads` | engine default | CPU threads per engine. |
@@ -229,7 +229,7 @@ cargo run --release -p sonicdiar-ui -- --models models
   - language (Auto-detect by default, or one of the 15 languages);
   - the languages in this meeting, which narrow Auto;
   - mixed speech: left to Auto, or leaning towards the Indian language ("Keep the words as spoken");
-  - English words in English letters, in Hindi, Gujarati and Marathi sentences (on by default on the page; `english_as_english`);
+  - English words in English letters, in sentences of the Indian languages (on by default on the page; `english_as_english`);
   - names and terms to expect, one to a line in the script of the language (`custom_words`);
   - Whisper on the graphics card, in a build with GPU support (`--features vulkan`; on by default there), and which card;
   - speech model (any downloaded Whisper model, or off);

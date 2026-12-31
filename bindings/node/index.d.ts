@@ -36,7 +36,7 @@ export interface Transcription {
   partials?: boolean;
   numbers_as_digits?: boolean;
   /**
-   * Write the English words of a Hindi, Gujarati or Marathi sentence in English letters
+   * Write the English words of a sentence in an Indian language in English letters
    * ("बेसिकली" becomes "basically"). Default false: every word in the sentence's own script.
    */
   english_as_english?: boolean;

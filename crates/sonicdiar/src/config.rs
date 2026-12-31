@@ -102,7 +102,7 @@ pub struct Transcription {
     pub partials: bool,
     /// Write spoken numbers as digits where a verified number table exists (Indian languages).
     pub numbers_as_digits: bool,
-    /// Write the English words of a Hindi, Gujarati or Marathi sentence in English letters:
+    /// Write the English words of a sentence in an Indian language in English letters:
     /// "बेसिकली ये एक ऐसी चीज है" becomes "basically ये एक ऐसी चीज है". Off by default: every
     /// word is then written in the script of the sentence's language, as IndicConformer
     /// produces it. Words are recognised by sound against an English dictionary, with a
