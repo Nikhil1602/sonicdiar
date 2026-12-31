@@ -297,6 +297,8 @@ fn lm_languages(models: &std::path::Path) -> Vec<String> {
         .map(|entry| entry.path())
         .filter(|path| path.extension().is_some_and(|x| x == "bin"))
         .filter_map(|path| Some(path.file_stem()?.to_str()?.to_string()))
+        // `<code>.letters.bin` is the letter model of the same language.
+        .filter(|stem| !stem.contains('.'))
         .collect();
     codes.sort();
     codes

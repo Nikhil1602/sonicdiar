@@ -86,9 +86,10 @@ pub struct Transcription {
     /// installed. Whisper makes several times more errors on these languages, so `false`
     /// is for testing only.
     pub indic: Option<bool>,
-    /// Directory of IndicConformer word language models `<code>.bin`, which lower its error
-    /// rate. `None` (the default): `<models_dir>/lm` when that directory exists. `"none"`:
-    /// no language model.
+    /// Directory of IndicConformer language models, which lower its error rate: a word model
+    /// `<code>.bin` per language and, where it is there, a letter model `<code>.letters.bin`
+    /// beside it. `None` (the default): `<models_dir>/lm` when that directory exists.
+    /// `"none"`: no language model.
     pub indic_lm: Option<PathBuf>,
     /// Emit partial results while someone is speaking.
     pub partials: bool,

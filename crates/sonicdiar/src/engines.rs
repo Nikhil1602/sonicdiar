@@ -21,9 +21,15 @@ pub struct IndicOptions {
     /// the model of the language, where one exists.
     pub lm: Option<PathBuf>,
     pub lm_beam: usize,
-    pub lm_alpha: f32,
-    pub lm_beta: f32,
-    pub lm_unk: f32,
+    /// Word-model weight, bonus per word and unknown-word penalty. None: the measured
+    /// setting, which differs with and without a letter model (`BeamConfig`).
+    pub lm_alpha: Option<f32>,
+    pub lm_beta: Option<f32>,
+    pub lm_unk: Option<f32>,
+    /// Weight of the letter models `<code>.letters.bin` in the same directory (0: not used)
+    /// and their bonus per letter. None: the measured setting.
+    pub lm_letters: Option<f32>,
+    pub lm_letter_bonus: Option<f32>,
     /// Write spoken numbers as digits where a verified number table exists.
     pub numbers_as_digits: bool,
     /// Write the English words of a Hindi, Gujarati or Marathi sentence in English letters
@@ -41,9 +47,11 @@ impl Default for IndicOptions {
             decoding: Decoding::Ctc,
             lm: None,
             lm_beam: 32,
-            lm_alpha: 0.2,
-            lm_beta: 0.5,
-            lm_unk: -5.0,
+            lm_alpha: None,
+            lm_beta: None,
+            lm_unk: None,
+            lm_letters: None,
+            lm_letter_bonus: None,
             numbers_as_digits: true,
             english_as_english: false,
             auto_lean: 0.0,
@@ -143,14 +151,23 @@ impl Engines {
                 cfg.itn = None;
             }
             cfg.english_words = indic_options.english_as_english;
+            let beam = |measured: BeamConfig| BeamConfig {
+                beam: indic_options.lm_beam,
+                alpha: indic_options.lm_alpha.unwrap_or(measured.alpha),
+                beta: indic_options.lm_beta.unwrap_or(measured.beta),
+                unk_penalty: indic_options.lm_unk.unwrap_or(measured.unk_penalty),
+                letters: indic_options.lm_letters.unwrap_or(measured.letters),
+                letter_bonus: indic_options
+                    .lm_letter_bonus
+                    .unwrap_or(measured.letter_bonus),
+                ..measured
+            };
             cfg.lm = indic_options.lm.as_ref().map(|dir| IndicLm {
                 dir: dir.clone(),
-                beam: BeamConfig {
-                    beam: indic_options.lm_beam,
-                    alpha: indic_options.lm_alpha,
-                    beta: indic_options.lm_beta,
-                    unk_penalty: indic_options.lm_unk,
-                    ..Default::default()
+                beam: beam(BeamConfig::default()),
+                words_only: BeamConfig {
+                    letters: 0.0,
+                    ..beam(BeamConfig::words_only())
                 },
             });
             let m = Arc::new(IndicConformer::new(cfg).map_err(asr)?);

@@ -46,6 +46,11 @@ pub const FRAME_MS: i64 = 80;
 /// A pause at least this long between tokens starts a new [`Segment`].
 const SEGMENT_GAP_FRAMES: usize = 8;
 
+/// Malayalam "nta" as most text encodes it (na, virama, rra) and as Unicode recommends
+/// (chillu n, virama, rra). They look the same.
+const NTA_OLD: &str = "\u{0D28}\u{0D4D}\u{0D31}";
+const NTA: &str = "\u{0D7B}\u{0D4D}\u{0D31}";
+
 fn engine_err(e: impl std::fmt::Display) -> AsrError {
     AsrError::Engine(e.to_string())
 }
@@ -78,8 +83,9 @@ pub struct IndicConfig {
     /// Threads for the encoder.
     pub threads: usize,
     pub decoding: Decoding,
-    /// CTC beam search with word language models `<dir>/<code>.bin` (see [`crate::lm`]).
-    /// Languages without a model file use greedy decoding.
+    /// CTC beam search with word language models `<dir>/<code>.bin` (see [`crate::lm`]) and,
+    /// where the file exists, letter models `<dir>/<code>.letters.bin` ([`crate::letters`]).
+    /// Languages without a word model file use greedy decoding.
     pub lm: Option<IndicLm>,
     /// Write spoken numbers as digits where a verified number table exists ([`crate::itn`]).
     pub itn: Option<crate::itn::ItnConfig>,
@@ -93,7 +99,21 @@ pub struct IndicConfig {
 #[derive(Debug, Clone)]
 pub struct IndicLm {
     pub dir: PathBuf,
+    /// Search settings for a language that has a letter model beside its word model.
     pub beam: crate::ctc_beam::BeamConfig,
+    /// Search settings for a language with a word model only (or when `beam.letters` is 0).
+    pub words_only: crate::ctc_beam::BeamConfig,
+}
+
+impl IndicLm {
+    /// The models in `dir` with the measured settings.
+    pub fn new(dir: impl Into<PathBuf>) -> Self {
+        Self {
+            dir: dir.into(),
+            beam: crate::ctc_beam::BeamConfig::default(),
+            words_only: crate::ctc_beam::BeamConfig::words_only(),
+        }
+    }
 }
 
 impl IndicConfig {
@@ -171,6 +191,7 @@ pub struct IndicConformer {
     english_words: bool,
     /// Language models loaded on first use (None: no model file for that language).
     lms: Mutex<HashMap<Language, Option<Arc<crate::lm::NgramLm>>>>,
+    letter_lms: Mutex<HashMap<Language, Option<Arc<crate::letters::LetterLm>>>>,
     langs: HashMap<Language, LangVocab>,
     blank: usize,
     window: Vec<f32>,
@@ -318,6 +339,7 @@ impl IndicConformer {
             itn: cfg.itn,
             english_words: cfg.english_words,
             lms: Mutex::new(HashMap::new()),
+            letter_lms: Mutex::new(HashMap::new()),
             langs,
             blank,
             window,
@@ -499,7 +521,14 @@ impl IndicConformer {
         let logits = self.logits(pcm)?;
         let path = match (self.decoding, &self.lm) {
             (Decoding::Ctc, Some(cfg)) => match self.language_model(language, cfg)? {
-                Some(lm) => Self::beam_path(&logits, vocab, Some(&lm), &cfg.beam),
+                Some(lm) => {
+                    let letters = self.letter_model(language, cfg)?;
+                    let beam = match letters {
+                        Some(_) => &cfg.beam,
+                        None => &cfg.words_only,
+                    };
+                    Self::beam_path(&logits, vocab, Some(&lm), letters.as_deref(), beam)
+                }
                 None => Self::ctc_path(&logits, vocab),
             },
             (Decoding::Ctc, None) => Self::ctc_path(&logits, vocab),
@@ -536,11 +565,38 @@ impl IndicConformer {
         Ok(lm)
     }
 
+    /// The letter model of `language`, if the beam search uses one and the file exists.
+    fn letter_model(
+        &self,
+        language: Language,
+        cfg: &IndicLm,
+    ) -> Result<Option<Arc<crate::letters::LetterLm>>> {
+        if cfg.beam.letters == 0.0 {
+            return Ok(None);
+        }
+        let mut lms = self.letter_lms.lock().expect("not poisoned");
+        if let Some(lm) = lms.get(&language) {
+            return Ok(lm.clone());
+        }
+        let code = language.indic_code().expect("Indic language");
+        let path = cfg.dir.join(format!("{code}.letters.bin"));
+        let lm = if path.is_file() {
+            Some(Arc::new(
+                crate::letters::LetterLm::load(&path).map_err(engine_err)?,
+            ))
+        } else {
+            None
+        };
+        lms.insert(language, lm.clone());
+        Ok(lm)
+    }
+
     /// CTC prefix beam search over the language's own vocabulary with LM fusion.
     fn beam_path(
         logits: &Logits,
         vocab: &LangVocab,
         lm: Option<&crate::lm::NgramLm>,
+        letters: Option<&crate::letters::LetterLm>,
         cfg: &crate::ctc_beam::BeamConfig,
     ) -> Vec<(usize, usize, usize)> {
         let rows = Self::language_rows(logits, vocab);
@@ -551,6 +607,7 @@ impl IndicConformer {
             n - 1,
             &vocab.tokens,
             lm,
+            letters,
             cfg,
         )
     }
@@ -588,11 +645,13 @@ impl IndicConformer {
         })
     }
 
-    /// Decodes [`LangFrames`]: beam search with `lm` and `cfg`, or greedy when `cfg` is None.
+    /// Decodes [`LangFrames`]: beam search with `lm`, `letters` and `cfg`, or greedy when `cfg`
+    /// is None.
     pub fn decode_frames(
         &self,
         f: &LangFrames,
         lm: Option<&crate::lm::NgramLm>,
+        letters: Option<&crate::letters::LetterLm>,
         cfg: Option<&crate::ctc_beam::BeamConfig>,
     ) -> Transcript {
         let vocab = &self.langs[&f.language];
@@ -604,6 +663,7 @@ impl IndicConformer {
                 n - 1,
                 &vocab.tokens,
                 lm,
+                letters,
                 cfg,
             ),
             None => {
@@ -790,6 +850,15 @@ impl IndicConformer {
             }
         }
         raw.retain(|w| !w.0.trim().is_empty());
+        // The model writes Malayalam "nta" two ways, "ന്റ" and "ൻ്റ", about equally often.
+        // The text gets one: "ൻ്റ", the spelling Unicode recommends.
+        if language == Language::Malayalam {
+            for w in &mut raw {
+                if w.0.contains(NTA_OLD) {
+                    w.0 = w.0.replace(NTA_OLD, NTA);
+                }
+            }
+        }
         let words: Vec<(String, usize, usize)> =
             match (itn, crate::itn::NumberWords::enabled(language)) {
                 (Some(cfg), Some(table)) => {

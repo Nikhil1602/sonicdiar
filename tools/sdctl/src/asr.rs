@@ -20,8 +20,10 @@ pub enum Cmd {
     Score(ScoreArgs),
     /// Build a word trigram language model (Kneser-Ney) from a text corpus.
     LmBuild(LmBuildArgs),
-    /// Tune IndicConformer's LM decoding (weight, word bonus, unknown-word penalty) on a
-    /// FLEURS split: the encoder runs once per clip, then every setting is decoded.
+    /// Build a letter language model from a text corpus (used beside the word model).
+    LettersBuild(LettersBuildArgs),
+    /// Tune IndicConformer's LM decoding (weight, word bonus, unknown-word penalty, letter-model
+    /// weight) on a FLEURS split: the encoder runs once per clip, then every setting is decoded.
     TuneLm(TuneLmArgs),
     /// Transcribe WAV files with Whisper and print segments, words and timings.
     Transcribe(TranscribeArgs),
@@ -68,11 +70,11 @@ pub struct TuneLmArgs {
     limit: usize,
     #[arg(long)]
     threads: Option<usize>,
-    #[arg(long, default_value = "0.1,0.2,0.3,0.5,0.7", value_delimiter = ',')]
+    #[arg(long, default_value = "0.05,0.1,0.2,0.3,0.5", value_delimiter = ',')]
     alphas: Vec<f32>,
     #[arg(
         long,
-        default_value = "0,0.5,1,2",
+        default_value = "0,0.25,0.5,1",
         value_delimiter = ',',
         allow_hyphen_values = true
     )]
@@ -84,6 +86,12 @@ pub struct TuneLmArgs {
         allow_hyphen_values = true
     )]
     unks: Vec<f32>,
+    /// Letter-model weights to try, where `<lm-dir>/<code>.letters.bin` exists (0: without).
+    #[arg(long, default_value = "0,0.2", value_delimiter = ',')]
+    letters: Vec<f32>,
+    /// Bonus per letter (nats, before the weight).
+    #[arg(long, default_value_t = BeamConfig::default().letter_bonus, allow_hyphen_values = true)]
+    letter_bonus: f32,
     #[arg(long, default_value_t = 32)]
     beam: usize,
 }
@@ -101,15 +109,23 @@ pub struct IndicOpts {
     /// Beam width for LM decoding.
     #[arg(long, default_value_t = 32)]
     pub lm_beam: usize,
-    /// Language-model weight.
-    #[arg(long, default_value_t = 0.2)]
-    pub lm_alpha: f32,
-    /// Word insertion bonus (nats per word).
-    #[arg(long, default_value_t = 0.5)]
-    pub lm_beta: f32,
-    /// Penalty (nats) for words outside the LM vocabulary.
-    #[arg(long, default_value_t = -5.0, allow_hyphen_values = true)]
-    pub lm_unk: f32,
+    /// Word-model weight [default: 0.1 with a letter model, 0.2 without].
+    #[arg(long)]
+    pub lm_alpha: Option<f32>,
+    /// Bonus per word in nats [default: 0.25 with a letter model, 0.5 without].
+    #[arg(long, allow_hyphen_values = true)]
+    pub lm_beta: Option<f32>,
+    /// Penalty in nats for a word outside the word model's vocabulary [default: -2 with a
+    /// letter model, -5 without].
+    #[arg(long, allow_hyphen_values = true)]
+    pub lm_unk: Option<f32>,
+    /// Weight of the letter models `<code>.letters.bin` in the same directory
+    /// (`sdctl asr letters-build`); 0 turns them off [default: 0.2].
+    #[arg(long)]
+    pub lm_letters: Option<f32>,
+    /// Bonus per letter in nats, before the weight [default: 1].
+    #[arg(long, allow_hyphen_values = true)]
+    pub lm_letter_bonus: Option<f32>,
     /// Keep spoken numbers as words (by default they are written as digits where a
     /// verified number table exists).
     #[arg(long)]
@@ -123,6 +139,22 @@ pub struct IndicOpts {
     /// them when a sentence could be either.
     #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
     pub auto_lean: f32,
+}
+
+#[derive(clap::Args)]
+pub struct LettersBuildArgs {
+    /// Text corpus, one sentence per line (e.g. bench/data/indiccorp/hi.txt).
+    #[arg(long)]
+    corpus: PathBuf,
+    /// Output model file (e.g. models/lm/hi.letters.bin).
+    #[arg(long)]
+    out: PathBuf,
+    /// Letters per n-gram (2 to 8).
+    #[arg(long, default_value_t = sd_asr::letters::LetterBuildConfig::default().order)]
+    order: usize,
+    /// Drop n-grams of four letters and more seen fewer times than this.
+    #[arg(long, default_value_t = sd_asr::letters::LetterBuildConfig::default().min_count)]
+    min_count: u32,
 }
 
 #[derive(clap::Args)]
@@ -341,6 +373,8 @@ impl IndicOpts {
             lm_alpha: self.lm_alpha,
             lm_beta: self.lm_beta,
             lm_unk: self.lm_unk,
+            lm_letters: self.lm_letters,
+            lm_letter_bonus: self.lm_letter_bonus,
             numbers_as_digits: !self.no_itn,
             english_as_english: self.english_words,
             auto_lean: self.auto_lean,
@@ -353,6 +387,7 @@ pub fn run(cmd: Cmd) -> CliResult {
         Cmd::Eval(a) => eval(a),
         Cmd::Score(a) => score(a),
         Cmd::LmBuild(a) => lm_build(a),
+        Cmd::LettersBuild(a) => letters_build(a),
         Cmd::TuneLm(a) => tune_lm(a),
         Cmd::Transcribe(a) => transcribe(a),
     }
@@ -835,6 +870,34 @@ fn lm_build(a: LmBuildArgs) -> CliResult {
     Ok(ExitCode::SUCCESS)
 }
 
+fn letters_build(a: LettersBuildArgs) -> CliResult {
+    let t = Instant::now();
+    let cfg = sd_asr::letters::LetterBuildConfig {
+        order: a.order,
+        min_count: a.min_count,
+        max_bytes: 0,
+    };
+    let (lm, rep) = sd_asr::letters::LetterLm::build(&a.corpus, &cfg)?;
+    if let Some(d) = a.out.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    lm.save(&a.out)?;
+    println!(
+        "{}: {} letters, {} symbols; n-grams stored per length {:?}",
+        a.corpus.display(),
+        rep.letters,
+        rep.symbols,
+        rep.sizes
+    );
+    println!(
+        "  wrote {} ({:.0} MB) in {:.0} s",
+        a.out.display(),
+        std::fs::metadata(&a.out)?.len() as f64 / 1e6,
+        t.elapsed().as_secs_f64()
+    );
+    Ok(ExitCode::SUCCESS)
+}
+
 /// Lenient WER of `hyps` against `refs`.
 fn corpus_wer(refs: &[String], hyps: &[String]) -> f64 {
     let mut total = ErrorCount::default();
@@ -856,6 +919,7 @@ fn tune_lm(a: TuneLmArgs) -> CliResult {
             .lm_dir
             .join(format!("{}.bin", lang.indic_code().unwrap_or(code)));
         let lm = sd_asr::lm::NgramLm::load(&lm_path)?;
+        let letters = sd_asr::letters::LetterLm::load(&lm_path.with_extension("letters.bin")).ok();
         let dir = a.data.join(lang.fleurs_config());
         let manifest = std::fs::read_to_string(dir.join("manifest.tsv"))
             .map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -873,7 +937,7 @@ fn tune_lm(a: TuneLmArgs) -> CliResult {
         }
         let greedy: Vec<String> = frames
             .iter()
-            .map(|f| model.decode_frames(f, None, None).text)
+            .map(|f| model.decode_frames(f, None, None, None).text)
             .collect();
         println!(
             "{} ({} clips from {}, encoded in {:.0} s): greedy WER {:.1}%",
@@ -883,24 +947,30 @@ fn tune_lm(a: TuneLmArgs) -> CliResult {
             t.elapsed().as_secs_f64(),
             100.0 * corpus_wer(&refs, &greedy)
         );
+        let weights: &[f32] = match letters {
+            Some(_) => &a.letters,
+            None => &[0.0],
+        };
         let mut grid = Vec::new();
         for &alpha in &a.alphas {
             for &beta in &a.betas {
                 for &unk in &a.unks {
-                    grid.push((alpha, beta, unk));
+                    for &weight in weights {
+                        grid.push((alpha, beta, unk, weight));
+                    }
                 }
             }
         }
         // Settings are independent: decode them on all cores.
         let next = std::sync::atomic::AtomicUsize::new(0);
-        let results = std::sync::Mutex::new(Vec::<(f64, f32, f32, f32)>::new());
+        let results = std::sync::Mutex::new(Vec::<(f64, f32, f32, f32, f32)>::new());
         let workers = std::thread::available_parallelism().map_or(4, |n| n.get());
         std::thread::scope(|s| {
             for _ in 0..workers {
                 s.spawn(|| {
                     loop {
                         let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some(&(alpha, beta, unk)) = grid.get(i) else {
+                        let Some(&(alpha, beta, unk, weight)) = grid.get(i) else {
                             break;
                         };
                         let bc = BeamConfig {
@@ -908,26 +978,32 @@ fn tune_lm(a: TuneLmArgs) -> CliResult {
                             alpha,
                             beta,
                             unk_penalty: unk,
+                            letters: weight,
+                            letter_bonus: a.letter_bonus,
                             ..Default::default()
                         };
                         let hyps: Vec<String> = frames
                             .iter()
-                            .map(|f| model.decode_frames(f, Some(&lm), Some(&bc)).text)
+                            .map(|f| {
+                                model
+                                    .decode_frames(f, Some(&lm), letters.as_ref(), Some(&bc))
+                                    .text
+                            })
                             .collect();
                         let w = corpus_wer(&refs, &hyps);
                         results
                             .lock()
                             .expect("not poisoned")
-                            .push((w, alpha, beta, unk));
+                            .push((w, alpha, beta, unk, weight));
                     }
                 });
             }
         });
         let mut results = results.into_inner().expect("not poisoned");
         results.sort_by(|x, y| x.0.total_cmp(&y.0));
-        for (w, alpha, beta, unk) in results.iter().take(5) {
+        for (w, alpha, beta, unk, weight) in results.iter().take(5) {
             println!(
-                "  WER {:5.1}%  --lm-alpha {alpha} --lm-beta {beta} --lm-unk {unk}",
+                "  WER {:5.1}%  --lm-alpha {alpha} --lm-beta {beta} --lm-unk {unk} --lm-letters {weight}",
                 100.0 * w
             );
         }

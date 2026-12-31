@@ -1,0 +1,32 @@
+# Hand-written additions to the generated tables: spellings and forms that speech output uses and the generators do not produce.
+# code<TAB>phrase<TAB>value<TAB>kind<TAB>unit (kinds as in the tables). Written for this project.
+bn	দু হাজার	2000	n	0
+bn	দু হাজার	2000	p	1000
+gu	સાઠ	60	n	0
+gu	પચીસ	25	n	0
+gu	ચાળીસ	40	n	0
+gu	અઠોતેર	78	n	0
+gu	અઠ્ઠોતેર	78	n	0
+gu	બસ્સો	200	n	0
+gu	બસ્સો	200	p	100
+gu	ઓગણીસો	1900	n	0
+gu	ઓગણીસો	1900	p	100
+kn	ಎರಡು ನೂರು	200	n	0
+kn	ಮೂರು ನೂರು	300	n	0
+kn	ನಾಲ್ಕು ನೂರು	400	n	0
+kn	ನಾನೂರು	400	n	0
+kn	ಐದು ನೂರು	500	n	0
+kn	ಆರು ನೂರು	600	n	0
+kn	ಏಳು ನೂರು	700	n	0
+kn	ಎಂಟು ನೂರು	800	n	0
+kn	ಒಂಬತ್ತು ನೂರು	900	n	0
+bn	এগার	11	n	0
+bn	তের	13	n	0
+bn	চোদ্দ	14	n	0
+bn	পনের	15	n	0
+bn	ষোলো	16	n	0
+bn	সতের	17	n	0
+bn	আঠার	18	n	0
+bn	অষ্টাত্তর	78	n	0
+pa	ਪਚਾਨਵੇਂ	95	n	0
+pa	ਪਚਾਨਵੇ	95	n	0

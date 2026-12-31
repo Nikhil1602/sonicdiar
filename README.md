@@ -50,12 +50,12 @@ It is written in Rust and has the same API in Rust, C, Python and Node.js.
 
 ## Measured performance
 
-Every number here was measured, and each report describes the method and what is still open. The test machine was a Windows 11 laptop with a Core i5-12450HX, 12 GB of RAM and an RTX 2050 (4 GB) used through Vulkan. The measurements date from October 2026; language detection was measured again in December 2026, after it was reworked.
+Every number here was measured, and each report describes the method and what is still open. The test machine was a Windows 11 laptop with a Core i5-12450HX, 12 GB of RAM and an RTX 2050 (4 GB) used through Vulkan. The measurements date from October 2026; language detection and the word error rate of the Indian languages were measured in December 2026.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/key-numbers-dark.png">
-    <img src="docs/images/key-numbers-light.png" width="880" alt="Key numbers: 0 audio frames dropped in a 4-hour recording; 32 MB of memory while recording; 0.5 s to live partial text; 1.8 s to final text after speech ends; 99.7% of whole clips in the right language, 92% for sentences of 2 seconds; 16% speaker labelling error">
+    <img src="docs/images/key-numbers-light.png" width="880" alt="Key numbers: 0 audio frames dropped in a 4-hour recording; 32 MB of memory while recording; 9% of one CPU core while recording; 0.5 s to live partial text; 1.8 s to final text after speech ends; 99.7% of whole clips in the right language, 92% for sentences of 2 seconds; 4.5% word error in English; 15.4% word error as the mean of 11 Indian languages; 16% speaker labelling error">
   </picture>
 </p>
 
@@ -66,6 +66,8 @@ Every number here was measured, and each report describes the method and what is
 | Voice detection | Frame F1 of 0.976 on clean speech and 0.950 at 0 dB signal-to-noise | [M2](docs/m2-report.md) |
 | Live latency | Partial text after 0.5 s (median) and 2.1 s (95th percentile); final text 1.8 s and 3.1 s after speech ends | [M3](docs/m3-report.md) |
 | Text on screen, as live | Final text 0.56 s (median) after a sentence ends and first live text 0.72 s after it begins, for a recorded session of 13 short sentences replayed at speed with IndicConformer on 4 CPU threads | [How soon the text appears](docs/live-latency.md) |
+| Word error rate, English, Spanish, French | 4.5%, 3.2% and 6.0% on the FLEURS test set; Chinese 8.2% per character | [M3](docs/m3-report.md) |
+| Word error rate, Indian languages | 15.4% as the mean of 11 languages on the FLEURS test set; lowest Hindi at 6.8%, highest Tamil at 27.1%. Character error 4.6% | [Error rate](docs/error-rate.md) |
 | Language detection | Right on 99.7% of whole clips (about 13 s). For single sentences of 2 s: 92% in the Indian languages and 100% in the others | [Language identification](docs/language-identification.md) |
 | English words in English letters | In 100 written sentences each of Hindi, Gujarati and Marathi, 267 of 6,764 words were changed: no native word among them, and 3 given the wrong English word. Of the words nobody reviewed, about 1 changed word in 20 is wrong | [English words](docs/english-words.md) |
 | Speaker labels, offline | 15–16% diarization error on AMI meetings, against 40.5% for a plain baseline | [M4](docs/m4-report.md) |
@@ -90,28 +92,47 @@ Sources: [M2](docs/m2-report.md), [M3](docs/m3-report.md), [M4](docs/m4-report.m
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/error-rate-dark.png">
-    <img src="docs/images/error-rate-light.png" width="880" alt="Word error rate by language on the FLEURS test set: Spanish 3.2%, English 4.5%, French 6.0%, Hindi 6.8%, Chinese 8.2% per character, Punjabi 11.0%, Bengali 13.6%, Urdu 14.8%, Kannada 15.3%, Gujarati 16.8%, Odia 17.7%, Marathi 18.3%, Telugu 18.6%, Malayalam 20.2%, Tamil 30.8%">
+    <img src="docs/images/error-rate-light.png" width="880" alt="Word error rate by language on the FLEURS test set: Spanish 3.2%, English 4.5%, French 6.0%, Hindi 6.8%, Chinese 8.2% per character, Punjabi 11.3%, Bengali 12.6%, Kannada 12.9%, Urdu 14.8%, Gujarati 16.0%, Marathi 16.5%, Malayalam 16.8%, Odia 17.2%, Telugu 17.8%, Tamil 27.1%">
   </picture>
 </p>
 
 - **Two engines, one router.** Whisper handles English, Chinese, Spanish and French. IndicConformer handles the 11 Indian languages, where Whisper scored 32.5% on Hindi and 84.5–116.5% on five others.
-- **Tamil looks worse than it is.** 4 of its 100 test clips contain the sentence read several times, and every extra reading counts as an error.
-- **Word error overstates errors in languages that join words.** Character error is 2.9–5.4% for ten of the Indian languages and 14.6% for Tamil.
+- **Two language models help IndicConformer.** Each Indian language has a word model and a letter model; the letter model scores the words that the word list does not have. Spoken numbers are written as digits.
+- **Tamil looks worse than it is.** 4 of its 100 test clips contain the sentence read several times, and every extra reading counts as an error. Without those clips it is 19.6%.
 
-Details are in the [M3 report](docs/m3-report.md).
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/character-error-dark.png">
+    <img src="docs/images/character-error-light.png" width="880" alt="Character error rate of the Indian languages on the FLEURS test set: Bengali 2.8%, Kannada 2.8%, Hindi 2.9%, Malayalam 3.3%, Gujarati 3.8%, Punjabi 3.9%, Odia 4.4%, Telugu 4.4%, Marathi 4.7%, Urdu 5.1%, Tamil 12.4%">
+  </picture>
+</p>
+
+- **Word error overstates errors in languages that join words.** One wrong letter makes a whole word wrong. Character error is 2.8–5.1% for ten of the Indian languages and 12.4% for Tamil.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/error-kinds-dark.png">
+    <img src="docs/images/error-kinds-light.png" width="880" alt="What the word errors of the Indian languages are, as a share of all words on the FLEURS dev and test sets: one or two letters of the word 5.2%; the same letters, joined or split differently 2.7%; one sign 2.3%; a different word 1.8%; a number written differently 1.3%; the reference is in English letters 0.6%; words added or left out 0.5%; 14.4% in total">
+  </picture>
+</p>
+
+- **Most word errors are small.** Of every 100 words, 5.2 are wrong by one or two letters, 2.7 are only joined or split differently and 2.3 differ by one sign. 1.8 are a different word.
+- **Part of it is the reference text.** The references write some words in English letters, the same number as digits in one sentence and as a word in the next, and some words in two accepted spellings. No change to the engine removes those.
+
+Details are in the [M3 report](docs/m3-report.md) and the [error-rate report](docs/error-rate.md).
 
 ### Language detection on short sentences
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/language-id-dark.png">
-    <img src="docs/images/language-id-light.png" width="880" alt="Share of sentences written in the right language, before and after the December 2026 change, one sentence at a time with all 15 languages allowed. Indian languages: 1.3 s, 28.4% to 71.6%; 2 s, 61.4% to 92.0%; 3 s, 66.7% to 91.7%; whole clips of about 13 s, 98.5% to 99.6%. Other languages, 1.3 to 3 s: 100.0% to 98.5%">
+    <img src="docs/images/language-id-light.png" width="880" alt="Share of sentences written in the right language, one sentence at a time with all 15 languages allowed. Indian languages: 71.6% at 1.3 s, 92.0% at 2 s, 91.7% at 3 s and 99.6% for whole clips of about 13 s. Other languages, 1.3 to 3 s: 98.5%">
   </picture>
 </p>
 
-- **Live sentences are short.** In three recorded sessions the voice detector cut the speech into sentences of 0.7 to 3 s, 19 of 26 under 2 s. Earlier tests used whole clips of about 13 s.
-- **Two engines decide together.** On a short sentence Whisper hears Gujarati or Hindi as English, Chinese or Spanish. Auto now weighs Whisper's guess against how well IndicConformer's languages explain the sentence, and IndicConformer then picks the Indian language.
-- **A mixed session.** Three recorded sessions of Gujarati, Hindi and English were replayed through the rules: 20 of 22 clear sentences came out in the right language, against 8 before, and all 22 with the three languages picked and `mixed_speech` set to `"native"`.
+- **Live sentences are short.** In three recorded sessions the voice detector cut the speech into sentences of 0.7 to 3 s, 19 of 26 under 2 s. The chart therefore gives sentences of 1.3 to 3 s beside whole clips of about 13 s.
+- **Two engines decide together.** On a short sentence Whisper alone hears Gujarati or Hindi as English, Chinese or Spanish. Auto weighs Whisper's guess against how well IndicConformer's languages explain the sentence, and IndicConformer then picks the Indian language.
+- **A mixed session.** Three recorded sessions of Gujarati, Hindi and English were replayed through the rules: 20 of 22 clear sentences came out in the right language, and all 22 with the three languages picked and `mixed_speech` set to `"native"`.
 - **Under about 1.5 s it is still wrong more than one time in four.** Naming the meeting's languages (`languages`) is the strongest remedy.
 
 The chart's figures come from clips the rules were not fitted on; the recorded sessions informed two of the settings. Details are in [Language identification on short sentences](docs/language-identification.md).
@@ -210,7 +231,7 @@ crates/sd-capture   native capture (Windows: WASAPI; Linux: PulseAudio API for P
 crates/sd-dsp       echo cancellation (AEC3), echo gate, NS, AGC2, resampling (pure-Rust WebRTC APM)
 crates/sd-vad       Silero VAD on ONNX Runtime (loaded at run time) + speech segmenter
 crates/sd-asr       speech recognition: Whisper, IndicConformer, Auto language ID, router,
-                    streaming policy, word LM + CTC beam search, numbers as digits, metrics
+                    streaming policy, word + letter LMs, CTC beam search, numbers as digits, metrics
 crates/sd-diar      speaker diarization: Kaldi fbank, WeSpeaker embeddings, clustering, pyannote
                     segmentation (speech/overlap), live diarizer, DER
 crates/sd-engine    recording sessions: capture -> drain -> journal, processing, ASR thread, health
@@ -244,13 +265,13 @@ docs/               architecture proposal, roadmap, milestone reports
 | Engine | Languages |
 |---|---|
 | Whisper large-v3-turbo (whisper.cpp; GPU through Vulkan, or CPU) | English, Chinese, Spanish, French |
-| IndicConformer-600M (ONNX Runtime, CPU) with a word language model per language | Bengali, Gujarati, Hindi, Kannada, Malayalam, Marathi, Punjabi, Tamil, Telugu, Odia, Urdu |
+| IndicConformer-600M (ONNX Runtime, CPU) with a word and a letter language model per language | Bengali, Gujarati, Hindi, Kannada, Malayalam, Marathi, Punjabi, Tamil, Telugu, Odia, Urdu |
 
 - **Auto is the default.** The two engines decide together whether a sentence is in an Indian language. IndicConformer then picks which one, and Whisper picks among the others. A per-meeting language memory steadies the choice, and naming the meeting's languages (`languages`) narrows it.
 - **Mixed speech can lean towards the Indian language.** With `mixed_speech: "native"`, a sentence that could be either is written in the Indian language; clearly English sentences stay English.
 - **Urdu speech in Auto is written in Hindi script.** Choose Urdu to get Urdu script.
 - **English words inside Hindi, Gujarati and Marathi speech can be written in English.** With `english_as_english: true`, "बेसिकली ये एक ऐसी चीज है" becomes "basically ये एक ऐसी चीज है"; a word that could be either stays as it is. Without the setting, and in the other Indian languages, English words are written in the language's script.
-- **Spoken numbers become digits** in 10 Indian languages (all but Kannada).
+- **Spoken numbers become digits** in all 11 Indian languages.
 
 ## Build from source
 
@@ -302,7 +323,7 @@ IndicConformer (2.5 GB) is gated on Hugging Face:
 cargo run --release -p sdctl -- models fetch --group indic
 ```
 
-The word language models are built locally. This fetches public-domain (CC0) IndicCorp text samples, then builds one trigram model per language into `models/lm/`, at about 30–60 s each:
+The language models are built locally. This fetches public-domain (CC0) IndicCorp text samples, then builds a word model (a trigram, 30–60 s) and a letter model (20–30 s) per language into `models/lm/`:
 
 ```bash
 python tools/testdata/fetch_indiccorp.py
@@ -311,6 +332,12 @@ python tools/testdata/fetch_indiccorp.py
 ```bash
 for l in bn gu hi kn ml mr pa ta te or ur; do cargo run --release -p sdctl -- asr lm-build --corpus bench/data/indiccorp/$l.txt --out models/lm/$l.bin; done
 ```
+
+```bash
+for l in bn gu hi kn ml mr pa ta te or ur; do cargo run --release -p sdctl -- asr letters-build --corpus bench/data/indiccorp/$l.txt --out models/lm/$l.letters.bin; done
+```
+
+A language with a word model and no letter model still works, with the settings measured for the word model alone and a higher error rate ([error-rate report](docs/error-rate.md)). A session warns when it starts with such a language.
 
 Speaker diarization models (WeSpeaker ResNet34-LM, pyannote segmentation-3.0):
 
@@ -441,7 +468,7 @@ SonicDiar is at version 0.1.0. Each milestone ended with a report giving the mea
 - **Linux and macOS capture** are validated in CI with virtual devices. A run on real hardware is still open for both.
 - **GPU acceleration** is a build option through Vulkan. The release builds run Whisper on the CPU, and no Metal option is exposed for macOS yet.
 - **Model choice is manual.** The default Whisper model is 2–3 times slower than real time on a laptop CPU, so CPU-only machines should use Whisper `small`.
-- **IndicConformer uses about 2.4 GB of memory.**
+- **IndicConformer uses about 2.6 GB of memory**, with the word and letter models of one language loaded.
 - **Very short sentences can land in the wrong language.** Under about 1.5 s, more than one sentence in four does when all 15 languages are allowed.
 - **The 4-hour run covered capture and processing.** An 8-hour run with transcription and speaker labels is still planned.
 - **Speaker labels were scored on four English AMI meetings** (92 minutes).
@@ -459,6 +486,7 @@ The plan from M2.5 on, including the cross-platform backend contract and the tes
 | [Whisper on a CPU](docs/asr-speed.md) | Shortened encoder windows and what they changed |
 | [Language identification](docs/language-identification.md) | Why short sentences were written in the wrong language, what changed, the measurements |
 | [How soon the text appears](docs/live-latency.md) | The delays between speech and text, what changed, how to measure them |
+| [Word error rate of the Indian languages](docs/error-rate.md) | Where the errors came from, the letter model and number rules that lowered them, what was tried and dropped |
 | [English words in English letters](docs/english-words.md) | Writing "बेसिकली" as "basically": the setting, how a word is recognised, the measurements |
 | Milestone reports | [M0](docs/m0-report.md) · [M1](docs/m1-report.md) · [M2](docs/m2-report.md) · [M2.5](docs/m2.5-report.md) · [M3](docs/m3-report.md) · [M4](docs/m4-report.md) · [M6](docs/m6-report.md) · [M7](docs/m7-report.md) · [M8](docs/m8-report.md) |
 

@@ -245,6 +245,34 @@ fn indic_lm_dir(cfg: &Config, t: &Transcription) -> Option<PathBuf> {
     }
 }
 
+/// A warning for the Indian languages among `languages` (none: all of them) that have a word
+/// model in `dir` and no letter model beside it. They are searched with the word model alone,
+/// which makes more errors (docs/error-rate.md).
+fn letter_model_warning(dir: &Path, languages: &[sd_asr::Language]) -> Option<String> {
+    let all = sd_asr::Language::ALL;
+    let languages = if languages.is_empty() {
+        &all[..]
+    } else {
+        languages
+    };
+    let missing: Vec<&str> = languages
+        .iter()
+        .filter_map(|l| l.indic_code())
+        .filter(|code| {
+            dir.join(format!("{code}.bin")).is_file()
+                && !dir.join(format!("{code}.letters.bin")).is_file()
+        })
+        .collect();
+    (!missing.is_empty()).then(|| {
+        format!(
+            "no letter model for {} in {}: these languages are transcribed with more errors; \
+             build <code>.letters.bin with `sdctl asr letters-build`",
+            missing.join(", "),
+            dir.display()
+        )
+    })
+}
+
 fn asr_setup(cfg: &Config) -> Result<Option<(AsrSetup, Vec<String>)>> {
     let Some(t) = &cfg.transcription else {
         return Ok(None);
@@ -278,6 +306,14 @@ fn asr_setup(cfg: &Config) -> Result<Option<(AsrSetup, Vec<String>)>> {
         auto_lean: plan.lean,
         ..Default::default()
     };
+    let mut warnings = plan.warnings;
+    if let (true, Some(dir)) = (plan.indic, &options.lm) {
+        let named = match plan.language {
+            sd_asr::LanguageChoice::Fixed(l) => vec![l],
+            sd_asr::LanguageChoice::Auto => plan.wanted.clone(),
+        };
+        warnings.extend(letter_model_warning(dir, &named));
+    }
     let engines = Engines::load(
         whisper.as_deref(),
         indic.as_deref(),
@@ -329,7 +365,7 @@ fn asr_setup(cfg: &Config) -> Result<Option<(AsrSetup, Vec<String>)>> {
         detector: Some(engines.detector),
         speakers,
     };
-    Ok(Some((setup, plan.warnings)))
+    Ok(Some((setup, warnings)))
 }
 
 impl Session {
@@ -700,6 +736,25 @@ mod tests {
             indic_lm_dir(&cfg, &t(r#"{"indic_lm": "other"}"#)),
             Some(dir.join("other"))
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_word_model_without_its_letter_model_is_reported() {
+        let dir = std::env::temp_dir().join(format!("sd-letters-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["hi.bin", "hi.letters.bin", "ta.bin", "gu.bin"] {
+            std::fs::write(dir.join(name), b"").unwrap();
+        }
+        // All languages: Tamil and Gujarati lack the letter model; Hindi has both, and the
+        // languages without a word model are not this warning's business.
+        let all = letter_model_warning(&dir, &[]).expect("a warning");
+        assert!(all.contains("gu, ta") && !all.contains("hi"), "{all}");
+        // Only the session's own languages are named.
+        let named = letter_model_warning(&dir, &[Language::Tamil, Language::English]);
+        assert!(named.is_some_and(|w| w.contains("for ta in")));
+        assert_eq!(letter_model_warning(&dir, &[Language::Hindi]), None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

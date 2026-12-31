@@ -25,6 +25,12 @@ The tables are derived data (phrase and value columns); no source code from thes
 - A phrase that maps to two different numbers is dropped. This removed AI4Bharat's Kannada generator errors, e.g. "ಇನ್ನೂ" ("still") produced for 210–290, and a Malayalam 53/54 duplicate.
 - A single word for a value of 10 or more that is among the 500 most frequent words of the language's text sample is dropped. For example Urdu "اسی" (80, also "the same") and "بہتر" (72, also "better").
 
-**Enabled languages** (`sd_asr::itn::ENABLED`), chosen by measurement on FLEURS dev and test (docs/m3-report.md):
-- **Enabled:** Hindi, Bengali, Gujarati, Marathi, Punjabi, Tamil, Telugu, Malayalam, Odia, Urdu.
-- **Not enabled: Kannada.** Its generated forms use the "thousand-of" form as a round thousand, producing wrong values (20% of written numbers suspicious, against 0–14% elsewhere). The table is kept for when a native speaker has checked it.
+**Hand-written additions** (`extra.tsv`, same columns with the language code first): spellings the generated tables lack and that the recogniser writes. They were found as numbers left in words in its output on FLEURS dev and test where the reference has digits, plus the regular forms they imply (Kannada "ಎರಡು ನೂರು" to "ಒಂಬತ್ತು ನೂರು", 200 to 900). For example Bengali "এগার" beside "এগারো", Gujarati "બસ્સો" (200), Kannada "ನಾನೂರು" (400).
+
+**Corrections applied when a table is loaded** (`sd_asr::itn::NumberWords::parse_for`):
+- **Kannada "thousand-of" forms.** The generator lists "ಎರಡು ಸಾವಿರದ" ("two thousand-of", which must be followed by a smaller number) as a round 2000. Such entries are read as the bare form "ಎರಡು ಸಾವಿರ", which is both a round number and a combining form.
+- **Hundreds that combine.** Kannada "-ನೂರ" and "-ನೂರಾ" forms take a smaller number after them ("ಒಂಬೈನೂರ ನಲವತ್ತು", 940).
+- **Hundreds counted in tens**, as years are said: Bengali "উনিশশো" and Marathi "एकोणीसशे" (1900) are derived from the tens and the hundred word.
+- **Joined spellings.** Every phrase of several words is also matched written as one word.
+
+**Enabled languages** (`sd_asr::itn::ENABLED`), chosen by measurement on FLEURS dev and test (docs/m3-report.md, docs/error-rate.md): all 11. Kannada was held back until December 2026 because of the "thousand-of" error above; with the correction, all 26 different Kannada numbers the engine wrote on dev and test were compared with their reference sentences and one was wrong (a date read as a five-digit number).

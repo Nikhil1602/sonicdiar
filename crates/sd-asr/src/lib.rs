@@ -24,6 +24,7 @@ pub mod itn;
 pub mod lang;
 pub mod langfit;
 pub mod latin;
+pub mod letters;
 pub mod lm;
 pub mod metrics;
 pub mod router;
