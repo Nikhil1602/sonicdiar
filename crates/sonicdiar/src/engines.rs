@@ -80,8 +80,11 @@ pub struct WhisperOptions {
     /// 30 s window; `None`: the full window. Models whose results mostly need the full window
     /// anyway (large-v3-turbo) stop shortening it by themselves (see `sd_asr::whisper`).
     pub ctx_margin: Option<u32>,
-    /// Language detection encodes this many 20 ms frames; 0: the full 30 s.
+    /// Language detection encodes at most this many 20 ms frames; 0: the full 30 s.
     pub detect_ctx: u32,
+    /// Language detection encodes the utterance plus this many 20 ms frames, up to
+    /// `detect_ctx`; `None`: what is right for the model.
+    pub detect_margin: Option<u32>,
 }
 
 impl WhisperOptions {
@@ -90,6 +93,7 @@ impl WhisperOptions {
         Self {
             ctx_margin: None,
             detect_ctx: 0,
+            detect_margin: None,
             ..self
         }
     }
@@ -106,6 +110,7 @@ impl Default for WhisperOptions {
             gpu_device: 0,
             ctx_margin: Some(128),
             detect_ctx: 500,
+            detect_margin: None,
         }
     }
 }
@@ -232,6 +237,7 @@ fn load_whisper(
     cfg.gpu_device = options.gpu_device;
     cfg.ctx_margin = options.ctx_margin;
     cfg.detect_ctx = options.detect_ctx;
+    cfg.detect_margin = options.detect_margin;
     Ok(Arc::new(WhisperEngine::new(cfg).map_err(asr)?))
 }
 

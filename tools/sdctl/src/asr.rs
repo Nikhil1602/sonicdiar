@@ -55,6 +55,8 @@ pub struct TranscribeArgs {
     ctx_margin: u32,
     #[arg(long, default_value_t = 500)]
     detect_ctx: u32,
+    #[arg(long)]
+    detect_margin: Option<u32>,
     /// The original full 30 s window (slower).
     #[arg(long)]
     full_window: bool,
@@ -250,9 +252,13 @@ pub struct EvalArgs {
     /// Whisper: encode each utterance plus this many 20 ms frames instead of the full 30 s.
     #[arg(long, default_value_t = 128)]
     ctx_margin: u32,
-    /// Whisper: language detection encodes this many 20 ms frames (0: the full 30 s).
+    /// Whisper: language detection encodes at most this many 20 ms frames (0: the full 30 s).
     #[arg(long, default_value_t = 500)]
     detect_ctx: u32,
+    /// Whisper: language detection encodes each utterance plus this many 20 ms frames, up to
+    /// --detect-ctx (1500: always --detect-ctx) [default: what is right for the model].
+    #[arg(long)]
+    detect_margin: Option<u32>,
     /// Whisper: the original full 30 s window for transcription and detection (slower).
     #[arg(long)]
     full_window: bool,
@@ -459,6 +465,7 @@ fn transcribe(a: TranscribeArgs) -> CliResult {
     if !a.full_window {
         cfg.ctx_margin = Some(a.ctx_margin);
         cfg.detect_ctx = a.detect_ctx;
+        cfg.detect_margin = a.detect_margin;
     }
     if let Some(t) = a.threads {
         cfg.threads = t;
@@ -553,6 +560,7 @@ fn eval(a: EvalArgs) -> CliResult {
                 gpu_device: a.gpu_device,
                 ctx_margin: Some(a.ctx_margin),
                 detect_ctx: a.detect_ctx,
+                detect_margin: a.detect_margin,
             };
             if a.full_window { o.full_window() } else { o }
         },

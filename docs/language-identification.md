@@ -125,6 +125,99 @@ The lean of "Keep the words as spoken" has a price: at that setting 3 of 66 shor
 windows of other languages and 3 of the 24 Indian-accented English windows were written in an
 Indian language.
 
+## Whisper `small` has its own rule
+
+January 2027. On a PC without a graphics card a session uses Whisper `small`
+([automatic-settings.md](automatic-settings.md)). Everything above was measured with
+large-v3-turbo, and its rule does not fit `small`. `small` is less sure of a short sentence: to
+English with an Indian accent it gives the Indian languages a share of 0.10 in the median 2 s
+window, where the large model gives about zero. The rule reads any such share as Indian
+speech, so most of that English was written in an Indian script.
+
+`small` therefore brings a rule fitted to it (`GroupRule::WHISPER_SMALL`). It has the same three
+inputs and one more: the share `small` gives Chinese, Spanish and French. `small` hears Chinese
+in some short Gujarati and Hindi sentences, with a share of 0.9 and more, so being sure of
+Chinese says less than being sure of English. Any other model keeps the rule above; a refit for the large model on the same material gave nothing (86.9 % against 86.7 %,
+Indian and other speech counted equally).
+
+Measured on new material, each sentence on its own, right language chosen, in percent at 1.3,
+2 and 3 s. Indian: 148 FLEURS windows of each length; English 48; Spanish, French and Chinese
+72; English meetings (AMI, 16 people) 57, 52 and 40; English with an Indian accent (two
+recordings of one person) 44, 44 and 40.
+
+| All 15 languages allowed | Indian | English | Spanish, French, Chinese | English meetings | English, Indian accent |
+|---|---|---|---|---|---|
+| `small`, the large model's rule | 67, 83, 93 | 81, 92, 96 | 78, 94, 99 | 70, 83, 95 | 11, 23, 22 |
+| `small`, its own rule | 63, 81, 93 | 96, 98, 98 | 83, 96, 100 | 88, 92, 100 | 77, 77, 98 |
+| large-v3-turbo | 66, 82, 93 | 96, 100, 98 | 82, 93, 97 | 86, 90, 100 | 82, 98, 100 |
+
+| English, Hindi and Gujarati allowed | Hindi, Gujarati | English | English meetings | English, Indian accent |
+|---|---|---|---|---|
+| `small`, the large model's rule | 85, 92, 98 | 71, 90, 94 | 61, 85, 95 | 9, 11, 12 |
+| `small`, its own rule | 68, 92, 98 | 96, 100, 98 | 88, 90, 100 | 64, 70, 82 |
+| large-v3-turbo | 83, 92, 98 | 94, 100, 98 | 89, 90, 100 | 77, 91, 100 |
+
+* **The price** is paid by Indian sentences of 1.3 s: 63 % right and not 67 %, or 68 % and not
+  85 % of 40 when only English, Hindi and Gujarati are allowed. At 2 s they lose 2 to 3 points
+  and at 3 s nothing.
+* **Longer sentences** are safe: with its own rule `small` is right for 267 of 268 clips of 6 s
+  and for all 268 of 12 s.
+* **Through the engine**, 300 FLEURS clips of 2 s, 20 a language: 179 of 220 Indian ones and 77
+  of 80 others are right; with the large model's rule 185 and 75. Most of the new mistakes are
+  Kannada, Malayalam and Punjabi taken for English.
+* **Live sentences:** ten recorded sessions have 84 sentences whose language is clear from what
+  the engine wrote. With the large model's rule 61 of 66 Indian ones and 15 of 18 English ones
+  get the right language, with its own rule 61 and 18. The language was read from the text, not
+  heard, so a sentence that came out wrong but readable would not be noticed. These sessions
+  are in the fit, each tested by a fit without it; without any of them 58 of the 66 are right.
+* **The recordings through the engine:** twelve sessions, 140 sentences, replayed with the
+  engine before and after. 18 sentences change language. Nine that had been written in an
+  Indian script are now English that reads right ("Is anyone listening to me?" was "लिंग टी").
+  Three Hindi ones that read right are lost, and six read wrong both times.
+* **How it was tested:** the rows of `small`'s own rule come from fits that left out the clip,
+  the speaker or the recording they are tested on. The large model's rule was fitted in
+  December on some of these clips and on the accented recordings; fits that left them out give
+  80, 100, 93, 92 and 95 % at 2 s, where the table has 82, 100, 93, 90 and 98.
+* **One accent:** the accented English is one person, whose other recording was in the fit, so
+  another accent may gain less: a fit without those two recordings gets 45, 50 and 65 % of it
+  right, against 11, 23 and 22 % with the large model's rule.
+
+### The guess fits the sentence
+
+Whisper's guess used to encode 10 s of audio for every sentence. With `small` it now encodes
+the sentence and 2.56 s more (128 frames), up to 10 s. On the processor, 4 threads, a guess on
+2 to 3 s of speech takes 0.33 s, not 0.71 s. `small` is as good with this window as with 10 s
+(75.3 % and 75.4 % with the same rule, Indian and other speech counted equally).
+
+The large model keeps its 10 s. It loses accuracy with every shorter window that was tried: on
+Indian sentences of 2 s it falls from 82 % to 76 % with the window that suits `small`. On a
+graphics card the whole guess takes 0.2 s.
+
+The guess is not made at all when IndicConformer is certain by itself. That is so for 18 % of
+Indian sentences of 1.3 s, 32 % at 2 s, 39 % at 3 s and 58 % at 6 s.
+
+### While the language stays the same, the guess is almost free
+
+A guess and a transcription by `small` now encode the same sentence in the same way, one after
+the other. The encoder does not know the language, so once is enough
+(`sd_asr::whisper::Ahead`). When three sentences in a row were guessed and transcribed in one
+language, the next one is transcribed in that language first, and its language is then read
+from what the encoder left: one step of the decoder.
+
+* **The result is the same.** The text is used only if the language comes out as expected, for
+  that very sentence. 21 clips of 2.5 s in English, Chinese and Spanish gave the same text and
+  the same language with and without it.
+* **A wrong try is short.** Chinese transcribed as English is often nonsense, which Whisper
+  tries again up to five times. So the try ends when Whisper starts over, or after more words
+  than anyone says in that time. In the same test a wrong try took 0.5 s in all, and the
+  language was still read from it; a guess alone takes about 0.3 s.
+* **When it does not apply:** after a sentence that went to IndicConformer or to another
+  language, until three in a row agree again; with a beam search; with a large model.
+
+What it saves is in [automatic-settings.md](automatic-settings.md#speed-in-sentences). It helps
+when people stay in one of Whisper's languages: in the recordings that are all English, 23 of 30
+tries were used, and in the ones that mix Gujarati, Hindi and English there were hardly any.
+
 ## How the numbers were produced, and how far to trust them
 
 The weights were fitted in Python on scores dumped from the real models (IndicConformer
@@ -141,9 +234,9 @@ whisper.cpp's Python binding). The Rust code was then checked against it:
 
 The session tables above come from the Python replay, not from the engine itself.
 
-What is not established: speakers and rooms beyond FLEURS and one developer's voice; Whisper
-`small` (everything here used large-v3-turbo); the GPU build (the same model, but its
-probabilities were not compared); Spanish, French and Chinese speakers mixing with an Indian
+What is not established: speakers and rooms beyond FLEURS, the AMI meetings and one developer's
+voice; Indian languages in conversation; Whisper `medium`, which uses the large model's rule
+without having been measured; Spanish, French and Chinese speakers mixing with an Indian
 language.
 
 ## Measuring it again
@@ -160,7 +253,9 @@ cargo run --release -p sdctl -- process <journal folder> \
   --indic-lm models/lm --transcript target/eval/replay.tsv
 ```
 
-`--auto-lean 0.75` on either command is "Keep the words as spoken". The TSV's `lid` column
+`--auto-lean 0.75` on either command is "Keep the words as spoken". With Whisper `small`,
+`--detect-margin 128` makes a guess for every sentence (nothing is transcribed ahead), and
+`--detect-margin 1500` guesses on 10 s as the large model does. The TSV's `lid` column
 shows what Auto saw for each sentence.
 
 ## Still open
@@ -172,6 +267,6 @@ shows what Auto saw for each sentence.
   moment.
 * A sentence of an Indian language with English words is written in that language's script,
   English words included. Writing those words in Latin script needs a separate step.
-* Whisper's language guess costs about as much as transcribing a short sentence. A small
-  dedicated language-identification model for the first decision would be faster and may be
-  more accurate; none has been evaluated yet.
+* Sentences of 1.3 s in an Indian language are right less often with Whisper `small` (63 %) than
+  with the large model (66 %). A small dedicated language-identification model for the first
+  decision may do better than either; none has been evaluated yet.

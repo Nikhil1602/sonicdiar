@@ -9,9 +9,13 @@ transcription. On a laptop CPU this made live transcripts fall behind (M8 open i
 
 1. **Transcription encodes the utterance plus 2.56 s** (`ctx_margin` = 128 frames of 20 ms)
    instead of 30 s. whisper.cpp's `audio_ctx` makes this possible.
-2. **Language detection encodes 10 s** (`detect_ctx` = 500 frames). It runs on its own
-   decoding state, because whisper.cpp keeps the last window size in the state and detection
-   has no parameter for it.
+2. **Language detection encodes at most 10 s** (`detect_ctx` = 500 frames), on a decoding state
+   of its own. With `small` it encodes the utterance plus 2.56 s, like the transcription
+   (`detect_margin`); the large models need the 10 s
+   ([language-identification.md](language-identification.md)). whisper.cpp has no parameter for
+   the window of a detection: it takes the one of the last transcription. So the engine first
+   asks for a transcription of 100 ms, which computes the spectrogram, sets the window and ends
+   before the encoder.
 3. **A shortened window has one failure mode,** and it is checked for. Without the silence
    after the speech, the decoder sometimes runs on: it repeats the sentence or adds a phrase.
    Those segments are impossible on their own timestamps:
@@ -29,7 +33,7 @@ transcription. On a laptop CPU this made live transcripts fall behind (M8 open i
 
 **Defaults:** `WhisperOptions::default()` uses the shortened windows.
 - **Turn them off:** `sdctl asr eval --full-window` restores the original 30 s windows.
-- **Tune them:** `--ctx-margin` and `--detect-ctx`.
+- **Tune them:** `--ctx-margin`, `--detect-ctx` and `--detect-margin`.
 
 ## Measurements
 

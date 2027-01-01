@@ -68,7 +68,7 @@ Every number here was measured, and each report describes the method and what is
 | Text on screen, as live | Final text 0.56 s (median) after a sentence ends and first live text 0.72 s after it begins, for a recorded session of 13 short sentences replayed at speed with IndicConformer on 4 CPU threads | [How soon the text appears](docs/live-latency.md) |
 | Word error rate, English, Spanish, French | 4.5%, 3.2% and 6.0% on the FLEURS test set; Chinese 8.2% per character | [M3](docs/m3-report.md) |
 | Word error rate, Indian languages | 15.4% as the mean of 11 languages on the FLEURS test set; lowest Hindi at 6.8%, highest Tamil at 27.1%. Character error 4.6% | [Error rate](docs/error-rate.md) |
-| Language detection | Right on 99.7% of whole clips (about 13 s). For single sentences of 2 s: 92% in the Indian languages and 100% in the others | [Language identification](docs/language-identification.md) |
+| Language detection | Right on 99.7% of whole clips (about 13 s). For single sentences of 2 s: 81% to 82% in the Indian languages, and in English 98% to 100% read aloud, 90% to 92% in meetings | [Language identification](docs/language-identification.md) |
 | English words in English letters | In 200 written sentences each of the 11 Indian languages, 1,737 of 42,574 words were changed: no native word among them, and 7 given the wrong English word. A word that reads as one of 6,209 English names is left as it is. Of the words nobody reviewed, about 1 changed word in 40 is wrong | [English words](docs/english-words.md) |
 | Names and terms | With a session's rare words listed (`custom_words`), 82% of the words outside the word model were written right on the FLEURS test set, against 51% without a list; the mean word error of the 11 Indian languages was then 12.9% | [Names and terms](docs/custom-words.md) |
 | IndicConformer in less memory | The compact copy of the model (8-bit weights, `indic_compact`) takes 0.9 GB of memory where the published model takes 2.6 GB, and 0.051 s of computing per second of speech where it takes 0.072 s. Its mean word error on the FLEURS test set is 15.4%, the same as the published model's | [Compact model](docs/compact-model.md) |
@@ -93,7 +93,7 @@ These are whole clips. In a live session the speech comes in sentences of a few 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/which-model-dark.png">
-    <img src="docs/images/which-model-light.png" width="880" alt="Seconds of computing for one second of speech, in sentences as a live session cuts them. On a graphics card (RTX 2050): Whisper small (8-bit) 0.06, large-v3-turbo 0.27. On the processor: small (8-bit) 0.39 with 8 threads, 0.44 with 4 and 0.78 with 2; large-v3-turbo 4.39. Below 1 it keeps up with the speech">
+    <img src="docs/images/which-model-light.png" width="880" alt="Seconds of computing for one second of speech, in sentences as a live session cuts them. On a graphics card (RTX 2050): Whisper small (8-bit) 0.06, large-v3-turbo 0.27. On the processor: small (8-bit) 0.36 with 8 threads, 0.45 with 4 and 0.68 with 2; large-v3-turbo 4.39. Below 1 it keeps up with the speech">
   </picture>
 </p>
 
@@ -189,16 +189,17 @@ Details are in [A smaller IndicConformer](docs/compact-model.md).
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/language-id-dark.png">
-    <img src="docs/images/language-id-light.png" width="880" alt="Share of sentences written in the right language, one sentence at a time with all 15 languages allowed. Indian languages: 71.6% at 1.3 s, 92.0% at 2 s, 91.7% at 3 s and 99.6% for whole clips of about 13 s. Other languages, 1.3 to 3 s: 98.5%">
+    <img src="docs/images/language-id-light.png" width="880" alt="Share of 2-second sentences written in the right language, one at a time with all 15 languages allowed, with Whisper large-v3-turbo and with Whisper small. Indian languages: 82.4% and 81.1%. English read aloud: 100% and 97.9%. English in meetings: 90.4% and 92.3%. English with an Indian accent: 97.7% and 77.3%. Spanish, French and Chinese: 93.1% and 95.8%">
   </picture>
 </p>
 
-- **Live sentences are short.** In three recorded sessions the voice detector cut the speech into sentences of 0.7 to 3 s, 19 of 26 under 2 s. The chart therefore gives sentences of 1.3 to 3 s beside whole clips of about 13 s.
+- **Live sentences are short.** In three recorded sessions the voice detector cut the speech into sentences of 0.7 to 3 s, 19 of 26 under 2 s. Whole clips of about 13 s come out right 99.7% of the time; the chart shows the hard case.
 - **Two engines decide together.** On a short sentence Whisper alone hears Gujarati or Hindi as English, Chinese or Spanish. Auto weighs Whisper's guess against how well IndicConformer's languages explain the sentence, and IndicConformer then picks the Indian language.
 - **A mixed session.** Three recorded sessions of Gujarati, Hindi and English were replayed through the rules: 20 of 22 clear sentences came out in the right language, and all 22 with the three languages picked and `mixed_speech` set to `"native"`.
-- **Under about 1.5 s it is still wrong more than one time in four.** Naming the meeting's languages (`languages`) is the strongest remedy.
+- **Length decides.** Indian sentences of 3 s are right 93% of the time, those of 1.3 s only 63% with `small` and 66% with large-v3-turbo. Naming the meeting's languages (`languages`) is the strongest remedy.
+- **Each Whisper model has its own rule.** `small`, which a PC without a graphics card uses, is less sure of a short sentence. English with an Indian accent stays its weak spot: 77% at 2 s and 98% at 3 s, measured on one person.
 
-The chart's figures come from clips the rules were not fitted on; the recorded sessions informed two of the settings. Details are in [Language identification on short sentences](docs/language-identification.md).
+The chart's figures for `small` come from clips, speakers or recordings that its rule was not fitted on. The rule of large-v3-turbo was fitted on some of these sentences; a fit without them gives figures within 3 points. Details are in [Language identification on short sentences](docs/language-identification.md).
 
 ### Who is speaking
 
@@ -565,9 +566,9 @@ SonicDiar is at version 0.1.0. Each milestone ended with a report giving the mea
 
 - **Linux and macOS capture** are validated in CI with virtual devices. A run on real hardware is still open for both.
 - **GPU acceleration** is a build option through Vulkan. The release builds run Whisper on the CPU, and no Metal option is exposed for macOS yet.
-- **No low-end PC has been tested.** With the test laptop held to 2 threads, Whisper `small` takes 0.78 s for a second of speech, which leaves little room: on an old two-core PC, English, Spanish, French and Chinese will probably fall behind the speech. The recording is not affected, and the rest is transcribed after the session stops. Release builds of Whisper also need a processor with AVX2.
+- **No low-end PC has been tested.** With the test laptop held to 2 threads, Whisper `small` takes 0.68 s for a second of speech, which leaves some room: on an old two-core PC, English, Spanish, French and Chinese may still fall behind the speech. The recording is not affected, and the rest is transcribed after the session stops. Release builds of Whisper also need a processor with AVX2.
 - **IndicConformer uses about 2.6 GB of memory**, with the word and letter models of one language loaded. Its compact copy uses 0.9 GB and has to be made first, which takes about 5 GB of free memory; it was measured on one processor.
-- **Very short sentences can land in the wrong language.** Under about 1.5 s, more than one sentence in four does when all 15 languages are allowed.
+- **Very short sentences can land in the wrong language.** Under about 1.5 s, more than one sentence in three in an Indian language does when all 15 languages are allowed.
 - **The 4-hour run covered capture and processing.** An 8-hour run with transcription and speaker labels is still planned.
 - **Speaker labels were scored on four English AMI meetings** (92 minutes), and the rules for live labels were chosen on them. Someone who says only a few seconds in a whole session can end up without a label or under somebody else's. The microphone and the system audio have separate speakers, and nobody is recognised from an earlier session.
 - **Releases are on GitHub only**, not on PyPI, npm or crates.io.

@@ -94,22 +94,33 @@ With 30 clips per language, differences of this size say nothing.
 ### Speed in sentences
 
 12 English FLEURS clips, cut into 16 sentences by the voice detector as a live session does it,
-5.0 s long in the median. Language detection included, greedy decoding, nothing else running.
+5.0 s long in the median. Language detection included, greedy decoding, nothing else running
+unless it says so below.
 Core i5-12450HX with 12 GB of memory, NVIDIA RTX 2050.
 
 | Model | On | Computing for 1 s of speech | One sentence, median | 95th percentile | Sentences that took longer than they last | Word error | Memory, peak |
 |---|---|---|---|---|---|---|---|
 | small, 8-bit | RTX 2050 | 0.06 s | 0.24 s | 0.49 s | 0 of 16 | 9.4% | 0.4 GB |
 | large-v3-turbo q5 | RTX 2050 | 0.27 s | 1.27 s | 2.29 s | 2 of 16 | 4.9% | 0.7 GB |
-| small, 8-bit | processor, 8 threads | 0.39 s | 1.57 s | 3.89 s | 1 of 16 | 9.4% | 0.8 GB |
+| small, 8-bit | processor, 8 threads | 0.36 s | 1.17 s | 4.38 s | 2 of 16 | 9.4% | 0.8 GB |
 | small | processor, 8 threads | 0.51 s | 2.15 s | 4.98 s | 4 of 16 | 9.8% | 1.0 GB |
-| small, 8-bit | processor, 4 threads | 0.44 s | 1.78 s | 4.37 s | 2 of 16 | 9.4% | 0.8 GB |
-| small, 8-bit | processor, 2 threads | 0.78 s | 3.15 s | 7.81 s | 6 of 16 | 9.4% | 0.8 GB |
+| small, 8-bit | processor, 4 threads | 0.45 s | 1.39 s | 5.52 s | 5 of 16 | 9.4% | 0.8 GB |
+| small, 8-bit | processor, 2 threads | 0.68 s | 2.13 s | 8.28 s | 5 of 16 | 9.4% | 0.8 GB |
 | large-v3-turbo q5 | processor, 8 threads | 4.39 s | 24.0 s | 28.6 s | 16 of 16 | 5.7% | 1.2 GB |
 
 * **The price of a processor is accuracy:** about 9 words in 100 wrong in English where the
   large model on a card gets 5 wrong. The set is small, so take this as the size of the
   difference and not as an exact figure.
+* **The three rows of small (8-bit) on the processor** were measured in January 2027 with the
+  language guess of [language-identification.md](language-identification.md), while an editor
+  kept about two cores busy. Under the same conditions, one run after the other, the guess
+  before it took 1.80, 2.18 and 3.43 s for the median sentence on 8, 4 and 2 threads (0.44,
+  0.54 and 0.85 s for a second of speech), with the same word error. All of these
+  sentences are in English, so from the fourth on the guess came with the transcription. In a
+  meeting that changes language all the time only the shorter window helps: 0.81 and not
+  0.99 s for a second of speech in sentences of 2.5 s, on 4 threads.
+* **The slowest sentences** did not get faster. They are the ones whose text needs the full
+  30 s window after all ([asr-speed.md](asr-speed.md)).
 * **Memory on a card** is the process's own; the model itself is in the card's memory.
 
 ### Starting a session
@@ -147,11 +158,11 @@ a session the same engine code does it, which a test with stand-in engines cover
   threads, so there is room even on a much slower processor. Memory is the limit: 2.6 GB, or
   0.9 GB with the compact copy.
 * **English, Spanish, French and Chinese on four threads or more:** the text keeps up, with
-  0.44 s of computing for a second of speech on this laptop's four threads.
-* **The same languages on two threads:** it keeps up with little room, at 0.78 s. Short
-  sentences cost more for each second than long ones: 6 of the 16 took longer than they last,
-  and on the first 5 of the 12 clips alone the figure was 1.08 s. On an old two-core PC, which
-  is slower per thread, the text will probably fall behind somebody who speaks without a pause.
+  0.45 s of computing for a second of speech on this laptop's four threads.
+* **The same languages on two threads:** it keeps up with some room, at 0.68 s. Short
+  sentences cost more for each second than long ones, and 5 of the 16 took longer than they
+  last. On an old two-core PC, which is slower per thread, the text may fall behind somebody who
+  speaks without a pause.
   What is left is transcribed after the session stops.
 * **The recording is not affected** by any of this. It has its own threads.
 

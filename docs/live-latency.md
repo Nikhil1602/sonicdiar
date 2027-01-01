@@ -75,9 +75,6 @@ its beginning the first live text was.
 
 ## Still open
 
-* Whisper's language guess always encodes 10 s of audio, however short the sentence. A window
-  that fits a 2 s sentence would be about a third of that work (an estimate, not measured);
-  the rule that uses the guess has to be checked against the shorter window first.
 * The voice detector ends a sentence after 0.3 s of silence. That is part of every delay
   above, and it also cuts speech into very short sentences, which are the hardest to identify.
 * The application is told that recognition is behind, not by how much over time: the timing of

@@ -203,7 +203,7 @@ Starting a session loads the speech models, which can take a few seconds.
   models take 2–3 s of computing for a second of speech on a laptop processor (i5-12450HX), so
   their text falls behind and `stop` waits for the rest. `"auto"` does not pick them there.
   No old or two-core processor was measured: with this
-  one held to 2 threads, `small` takes 0.78 s for a second of speech, which leaves little room
+  one held to 2 threads, `small` takes 0.68 s for a second of speech, which leaves some room
   ([automatic-settings.md](automatic-settings.md)).
 - **Release builds need a processor with AVX2 for Whisper** (Intel Core from 2013 on, AMD from
   2015 on; many Pentium and Celeron processors lack it). Without it, a session of Indian

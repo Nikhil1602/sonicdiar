@@ -30,6 +30,12 @@ pub trait LanguageDetector: Send + Sync {
     fn glance(&self, _pcm: &[f32], _allowed: &[Language]) -> Result<Option<(Language, f32)>> {
         Ok(None)
     }
+
+    /// The rule fitted to this detector as the first stage of a [`CascadeDetector`]. `None`:
+    /// [`GroupRule::default`].
+    fn group_rule(&self) -> Option<GroupRule> {
+        None
+    }
 }
 
 /// Chooses the engine for each language: the first engine in `preference` order that supports
@@ -106,6 +112,12 @@ impl LanguageDetector for crate::whisper::WhisperEngine {
     fn detect(&self, pcm: &[f32], allowed: &[Language]) -> Result<Vec<(Language, f32)>> {
         self.detect_language(pcm, allowed)
     }
+
+    /// `small` is less sure of a short sentence than the large model the default rule was
+    /// fitted on, so it has its own.
+    fn group_rule(&self) -> Option<GroupRule> {
+        self.is_small().then_some(GroupRule::WHISPER_SMALL)
+    }
 }
 
 #[cfg(feature = "indic")]
@@ -177,7 +189,9 @@ pub struct CascadeDetector {
 /// * how unsure `first` is of its best language outside the group (it is sure of real
 ///   English: 0.96 or more in 19 windows of 20; Indian speech it mishears leaves it torn);
 /// * how sure `second` is of its best language (it hesitates between its languages on
-///   speech that is none of them).
+///   speech that is none of them);
+/// * the share `first` gives languages outside the group other than English. Only the rule of
+///   Whisper `small` counts it: `small` takes some short Indian sentences for Chinese.
 ///
 /// Fitted on 314 FLEURS windows of 1.3 to 3 s and 24 windows of Indian-accented English;
 /// cross-validated by clip it kept 92 %, 99 % and 99 % of Indian-language windows (1.3, 2 and
@@ -191,6 +205,8 @@ pub struct GroupRule {
     pub first_unsure: f32,
     /// Weight of `second`'s best probability.
     pub second_sure: f32,
+    /// Weight of `first`'s share for languages outside the group other than English.
+    pub first_foreign: f32,
     /// Added to the evidence. The fit gave 2.85; 0.75 more loses no English window in the
     /// measurements and suits sessions that allow Indian languages at all.
     pub bias: f32,
@@ -202,19 +218,46 @@ impl Default for GroupRule {
             group_share: 0.75,
             first_unsure: 1.37,
             second_sure: 1.64,
+            first_foreign: 0.0,
             bias: 3.6,
         }
     }
 }
 
 impl GroupRule {
+    /// The rule when `first` is Whisper `small`. `small` gives short English more Indian share
+    /// than the large model does, above all English with an Indian accent (a median of 0.10 in
+    /// 2 s windows), so the default rule sends most of it to the Indian languages. What tells
+    /// the two apart is how sure `small` is of English. When it is sure of Chinese, that says
+    /// less: it hears Chinese in short Gujarati and Hindi.
+    ///
+    /// Fitted at the window of `small`'s guess (`whisper::SMALL_DETECT_MARGIN`) on
+    /// 1.3 to 3 s of FLEURS (804 windows), English meetings (149), English with an Indian
+    /// accent (128, one person) and sentences of live sessions (84). The fit gave a bias of
+    /// 0.84; 0.25 more keeps Indian speech of 2 s and longer as it was
+    /// (docs/language-identification.md).
+    pub const WHISPER_SMALL: Self = Self {
+        group_share: 1.43,
+        first_unsure: 2.21,
+        second_sure: 3.29,
+        first_foreign: 3.16,
+        bias: 1.09,
+    };
+
     const FLOOR: f32 = 1e-4;
 
     /// Probability that the sentence is in a group language.
-    pub fn group_probability(&self, group_share: f32, best_outside: f32, second_best: f32) -> f32 {
+    pub fn group_probability(
+        &self,
+        group_share: f32,
+        best_outside: f32,
+        second_best: f32,
+        foreign_share: f32,
+    ) -> f32 {
         let z = self.group_share * (group_share.max(0.0) + Self::FLOOR).log10()
             + self.first_unsure * ((1.0 - best_outside).max(0.0) + Self::FLOOR).log10()
             + self.second_sure * second_best
+            + self.first_foreign * foreign_share
             + self.bias;
         1.0 / (1.0 + (-z).exp())
     }
@@ -227,10 +270,10 @@ impl CascadeDetector {
         refined: Vec<Language>,
     ) -> Self {
         Self {
+            rule: first.group_rule().unwrap_or_default(),
             first,
             second,
             refined,
-            rule: GroupRule::default(),
         }
     }
 
@@ -271,7 +314,7 @@ impl LanguageDetector for CascadeDetector {
             return Ok(within);
         }
         // Unmistakably a group language: the first stage is not asked. Whisper's language
-        // guess costs as much as transcribing a short sentence, and on a CPU that is seconds.
+        // guess runs its encoder, which is a good part of transcribing a short sentence.
         if self.second.unmistakable(pcm)? {
             return Ok(within);
         }
@@ -298,9 +341,14 @@ impl LanguageDetector for CascadeDetector {
             .map(|p| p.1)
             .fold(0.0f32, f32::max);
         let second_best = second.iter().map(|p| p.1).fold(0.0f32, f32::max);
-        let p_group = self
-            .rule
-            .group_probability(group_share, best_outside, second_best);
+        let foreign_share: f32 = first
+            .iter()
+            .filter(|(l, _)| !in_refined(l) && *l != Language::English)
+            .map(|p| p.1)
+            .sum();
+        let p_group =
+            self.rule
+                .group_probability(group_share, best_outside, second_best, foreign_share);
         let mut out: Vec<(Language, f32)> = within
             .into_iter()
             .map(|(l, p)| (l, p * p_group))
@@ -477,6 +525,58 @@ mod tests {
         assert_eq!(top(&c.lean(1.5), &[English, Hindi, Gujarati]).0, Hindi);
     }
 
+    /// English with an Indian accent, 2 s, as Whisper `small` and IndicConformer hear it
+    /// (measured): the rule of the large model takes it for Hindi, the one of `small` does not.
+    #[test]
+    fn a_first_stage_brings_its_own_rule() {
+        struct Small(FixedLid);
+        impl LanguageDetector for Small {
+            fn detect(&self, pcm: &[f32], allowed: &[Language]) -> Result<Vec<(Language, f32)>> {
+                self.0.detect(pcm, allowed)
+            }
+            fn group_rule(&self) -> Option<GroupRule> {
+                Some(GroupRule::WHISPER_SMALL)
+            }
+        }
+        let small = |first: &[(Language, f32)], second: &[(Language, f32)]| {
+            CascadeDetector::new(
+                Arc::new(Small(FixedLid(first.to_vec()))),
+                Arc::new(FixedLid(second.to_vec())),
+                INDIAN.to_vec(),
+            )
+        };
+        let heard = [(English, 0.83), (Hindi, 0.13), (Marathi, 0.04)];
+        let read = [
+            (Hindi, 0.32),
+            (Gujarati, 0.27),
+            (Marathi, 0.22),
+            (Odia, 0.19),
+        ];
+        let (large, _, _) = cascade(heard.to_vec(), read.to_vec());
+        assert_eq!(top(&large, &[English, Hindi, Gujarati]).0, Hindi);
+        let c = small(&heard, &read);
+        assert_eq!(top(&c, &[English, Hindi, Gujarati]).0, English);
+        // Hindi that `small` half hears as English is still Hindi.
+        let c = small(
+            &[(English, 0.4), (Hindi, 0.6)],
+            &[(Hindi, 0.8), (Gujarati, 0.2)],
+        );
+        assert_eq!(top(&c, &[English, Hindi, Gujarati]).0, Hindi);
+        // A short Gujarati sentence that `small` takes for Chinese (measured), and Chinese.
+        let gujarati = [(Gujarati, 0.95), (Hindi, 0.05)];
+        let c = small(
+            &[(Chinese, 0.96), (Hindi, 0.03), (English, 0.01)],
+            &gujarati,
+        );
+        assert_eq!(top(&c, &[English, Chinese, Hindi, Gujarati]).0, Gujarati);
+        let c = small(&[(Chinese, 0.999), (English, 0.001)], &read);
+        assert_eq!(top(&c, &[English, Chinese, Hindi, Gujarati]).0, Chinese);
+        // The lean is added to the rule in use.
+        let c = small(&heard, &read).lean(1.5);
+        assert_eq!(c.rule.bias, GroupRule::WHISPER_SMALL.bias + 1.5);
+        assert_eq!(top(&c, &[English, Hindi, Gujarati]).0, Hindi);
+    }
+
     #[test]
     fn any_real_group_share_from_the_first_stage_counts() {
         // Whisper splits between English and Hindi; IndicConformer says Gujarati.
@@ -495,20 +595,23 @@ mod tests {
     #[test]
     fn the_rule_follows_its_three_inputs() {
         let r = GroupRule::default();
-        let base = r.group_probability(0.0, 0.97, 0.6);
-        assert!(r.group_probability(0.05, 0.97, 0.6) > base, "group share");
+        let base = r.group_probability(0.0, 0.97, 0.6, 0.0);
         assert!(
-            r.group_probability(0.0, 0.7, 0.6) > base,
+            r.group_probability(0.05, 0.97, 0.6, 0.0) > base,
+            "group share"
+        );
+        assert!(
+            r.group_probability(0.0, 0.7, 0.6, 0.0) > base,
             "first stage unsure"
         );
         assert!(
-            r.group_probability(0.0, 0.97, 0.95) > base,
+            r.group_probability(0.0, 0.97, 0.95, 0.0) > base,
             "second stage sure"
         );
         // The fitted numbers: sure English with a hesitant second stage, and the reverse.
-        assert!(r.group_probability(0.0, 0.999, 0.35) < 0.15);
-        assert!(r.group_probability(0.0, 0.7, 0.97) > 0.75);
-        assert!(r.group_probability(0.5, 0.45, 0.9) > 0.97);
+        assert!(r.group_probability(0.0, 0.999, 0.35, 0.0) < 0.15);
+        assert!(r.group_probability(0.0, 0.7, 0.97, 0.0) > 0.75);
+        assert!(r.group_probability(0.5, 0.45, 0.9, 0.0) > 0.97);
     }
 
     #[test]
