@@ -1515,6 +1515,7 @@ dependencies = [
 name = "sd-asr"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "crossbeam-channel",
  "ndarray",
  "ort",

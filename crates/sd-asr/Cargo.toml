@@ -13,8 +13,9 @@ default = ["whisper", "indic"]
 # Whisper via whisper.cpp (built from source by whisper-rs-sys; needs CMake and a C++ compiler).
 whisper = ["dep:whisper-rs"]
 # GPU acceleration through Vulkan (NVIDIA, AMD, Intel). Building needs the Vulkan SDK
-# (VULKAN_SDK); at run time only the GPU driver is needed.
-vulkan = ["whisper", "whisper-rs/vulkan"]
+# (VULKAN_SDK). At run time the graphics driver is enough, and a PC without one, or without a
+# card, runs Whisper on the processor (src/vulkan.c).
+vulkan = ["whisper", "whisper-rs/vulkan", "dep:cc"]
 # IndicConformer-600M (Indic languages, Odia included) on ONNX Runtime, which is loaded at run
 # time like the VAD's.
 indic = ["dep:sd-vad", "dep:ort", "dep:ndarray", "dep:realfft", "dep:zip", "dep:serde_json"]
@@ -33,6 +34,9 @@ realfft = { version = "3.5", optional = true }
 # Reads the feature constants from the model's TorchScript archive (stored entries only).
 zip = { version = "9", optional = true, default-features = false }
 serde_json = { workspace = true, optional = true }
+
+[build-dependencies]
+cc = { version = "1", optional = true }
 
 [lints]
 workspace = true

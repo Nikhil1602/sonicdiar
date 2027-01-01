@@ -17,4 +17,7 @@ with sd.Session(config) as session:
 print(session.summary)
 ```
 
+The wheel with `vulkan` in its name (Windows and Linux) runs Whisper on a graphics card where there
+is one that is fast enough, and on the processor everywhere else.
+
 See the repository's `docs/sdk.md` for the configuration, every event and the platform notes.

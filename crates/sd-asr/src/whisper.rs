@@ -120,7 +120,31 @@ pub struct WhisperEngine {
     ahead: Mutex<Ahead>,
 }
 
-static LOG_HOOKS: Once = Once::new();
+/// Set to anything but 0, this environment variable keeps the graphics driver out of the
+/// process: Whisper runs on the processor, whatever the settings say. For a PC whose driver
+/// fails, because a failure inside a driver ends the application.
+pub const NO_GPU: &str = "SONICDIAR_NO_GPU";
+
+/// What has to happen once, before anything of whisper.cpp.
+fn prepare() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        // whisper.cpp logs to stderr by default; route it through `tracing` instead.
+        whisper_rs::install_logging_hooks();
+        #[cfg(vulkan_at_run_time)]
+        {
+            unsafe extern "C" {
+                fn sd_vulkan_open() -> c_int;
+            }
+            if std::env::var_os(NO_GPU).is_some_and(|v| !v.is_empty() && v != "0") {
+                tracing::info!("no graphics card is used: {NO_GPU} is set");
+            // SAFETY: src/vulkan.c; called once, before ggml asks for Vulkan.
+            } else if unsafe { sd_vulkan_open() } == 0 {
+                tracing::info!("no graphics card is used: this PC has no Vulkan library");
+            }
+        }
+    });
+}
 
 /// Why [`runs_here`] can be false, for the user.
 pub const NEEDS_AVX2: &str = "this build of Whisper needs a processor with the AVX2, FMA and F16C \
@@ -162,7 +186,7 @@ pub fn graphics_cards() -> Vec<GraphicsCard> {
     if !runs_here() {
         return Vec::new();
     }
-    LOG_HOOKS.call_once(whisper_rs::install_logging_hooks);
+    prepare();
     let mut out = Vec::new();
     // SAFETY: ggml fills its device list once and keeps the devices for the life of the
     // process. Every index is below the count, and `description` is a NUL-terminated string
@@ -198,8 +222,7 @@ pub fn graphics_cards() -> Vec<GraphicsCard> {
 
 impl WhisperEngine {
     pub fn new(cfg: WhisperConfig) -> Result<Self> {
-        // whisper.cpp logs to stderr by default; route it through `tracing` instead.
-        LOG_HOOKS.call_once(whisper_rs::install_logging_hooks);
+        prepare();
         if !runs_here() {
             return Err(AsrError::Engine(NEEDS_AVX2.into()));
         }

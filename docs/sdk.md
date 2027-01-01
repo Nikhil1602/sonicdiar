@@ -18,6 +18,22 @@ and exchange the same configuration and events as JSON.
 
 Downloads: the GitHub Releases of the repository.
 
+**With or without a graphics card.** From the first release after v0.1.0, each package for Windows
+and Linux also comes with `vulkan` in its name:
+
+| | Plain | `vulkan` |
+|---|---|---|
+| C | `sonicdiar-<version>-windows-x64.zip`, `-linux-x64.tar.gz` | `sonicdiar-<version>-windows-x64-vulkan.zip`, `-linux-x64-vulkan.tar.gz` |
+| Python | `sonicdiar-<version>-cp39-….whl` | `sonicdiar-<version>+vulkan-cp39-….whl` |
+| Node.js | `sonicdiar-<version>.tgz` | `sonicdiar-<version>-vulkan.tgz` |
+| Whisper runs on | the processor | a graphics card (NVIDIA, AMD, Intel) that is fast enough, otherwise the processor |
+| C library for Windows, packed | 4.3 MB | 20.5 MB |
+
+The API is the same, and both have the same name, so an application installs one of them. The
+`vulkan` package also runs on a PC without a graphics card, its driver or the Vulkan library, and
+does there what the plain one does. An application that does not know its users' PCs can ship it
+to all of them. On macOS there is one package; it runs Whisper on the processor.
+
 **Trying it without writing code:** `sonicdiar-ui` (`tools/ui`) opens a test page in the browser. It
 has start, pause, resume and stop, the settings (language, model, devices, speaker labels) and
 the live transcript labelled by speaker. See [§9](#9-the-test-page-sonicdiar-ui).
@@ -115,7 +131,7 @@ processing on and no transcription. Unknown fields are an error, so typos are ca
 | `numbers_as_digits` | `true` | Spoken numbers as digits (Indian languages). |
 | `english_as_english` | `false` | The English words of a sentence in any of the 11 Indian languages in English letters: "बेसिकली ये एक ऐसी चीज है" becomes "basically ये एक ऐसी चीज है", "অফিসের" becomes "office-এর". Words are recognised by sound against an English dictionary, with a reviewed list of native words per language; a word that could be either, and a word that reads as an English name ("टेक्सास"), stays as it is. Word counts and timings do not change. Off by default, because it changes the engine's text (the published error rates were measured without it). Needs IndicConformer. See [english-words.md](english-words.md). |
 | `custom_words` | `[]` | Names and terms the session expects, each in the script of the language it is spoken in: `["નિખિલ", "क्वांटम"]`. IndicConformer then writes them more often, also with an ending ("રામ" covers "રામને"). With the right words listed, 82% of the words outside the word model were written right on the FLEURS test set, against 51% without a list. A word in Latin letters cannot match, and Whisper's languages are not affected. Keep the list to the words of the session: a long list also writes its words where they were not said, and the session says so in a `warning` above 1,000 entries ([custom-words.md](custom-words.md)). |
-| `gpu`, `gpu_device` | `null`, `0` | Whisper on a graphics card (GPU builds only). `null`: if the PC has one with enough free memory, a separate card before graphics built into the processor. `true`: on the card `gpu_device`. `false`: on the processor. |
+| `gpu`, `gpu_device` | `null`, `0` | Whisper on a graphics card (`vulkan` packages only). `null`: if the PC has one with enough free memory, a separate card before graphics built into the processor. `true`: on the card `gpu_device`. `false`: on the processor. |
 | `threads` | engine default | CPU threads per engine. |
 
 ## 3. Events
@@ -186,7 +202,8 @@ Starting a session loads the speech models, which can take a few seconds.
 
 - **Electron on macOS:** add `NSMicrophoneUsageDescription` and `NSAudioCaptureUsageDescription` to the app's `Info.plist`; otherwise macOS refuses the prompts.
 - **Linux packaging:** the library loads the system's `libpulse.so.0` (present on every desktop). Flatpak needs `--socket=pulseaudio`. The Python wheel is tagged `linux_x86_64`, not manylinux, because it depends on that system library.
-- **GPU:** the release builds run Whisper on the CPU. GPU (Vulkan) builds are a build option (`--features vulkan`).
+- **Graphics cards:** the packages with `vulkan` in the name ([above](#sonicdiar-sdk-integration-guide)) and builds with `--features vulkan` can run Whisper on one. The `models` event says whether a session does. They need no installation: the graphics driver brings what they use, and it is looked up when a session starts or the models are listed.
+- **A graphics driver that fails** can end the application, because it runs inside it. With the environment variable `SONICDIAR_NO_GPU=1` the driver is never started, and Whisper runs on the processor. `gpu: false` also keeps Whisper off the card, but the driver is still started.
 
 ## 7. Privacy
 
@@ -240,7 +257,7 @@ cargo run --release -p sonicdiar-ui -- --models models
   - English words in English letters, in sentences of the Indian languages (on by default on the page; `english_as_english`);
   - names and terms to expect, one to a line in the script of the language (`custom_words`);
   - speech model: automatic (the default; the page says what was picked and why), any downloaded Whisper model, or off;
-  - Whisper on the graphics card, in a build with GPU support (`--features vulkan`): automatic, on or off, and which card;
+  - Whisper on the graphics card, in a build with `--features vulkan`: automatic, on or off, and which card;
   - IndicConformer (on by default when it is installed; the page shows whether its language models were found);
   - the smaller IndicConformer, once its compact copy has been made: automatic, on or off (`indic_compact`);
   - microphone and system audio device (both can also be switched while recording);

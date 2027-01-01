@@ -219,7 +219,14 @@ Details are in [When is a voice a new speaker?](docs/speaker-rules.md).
 
 ## Quick start
 
-Download a release from the [Releases page](https://github.com/Nikhil1602/sonicdiar/releases): the C library, the Python wheel or the npm package.
+Download a release from the [Releases page](https://github.com/Nikhil1602/sonicdiar/releases): the C library, the Python wheel or the npm package. From the release after v0.1.0 on there are two of each for Windows and Linux:
+
+| Download | Whisper runs on | English words wrong | For |
+|---|---|---|---|
+| with `vulkan` in the name | a graphics card that is fast enough, otherwise the processor | 4.9% on the card | PCs with an NVIDIA, AMD or Intel graphics card, and applications that do not know their users' PCs |
+| without | the processor | 9.4% | the smallest download: the C library for Windows is 4.3 MB, and 20.5 MB with `vulkan` |
+
+The `vulkan` packages also run on a PC that has no graphics card or driver. The Indian languages run on the processor in both, with the same result.
 
 ```python
 import sonicdiar as sd
@@ -365,7 +372,7 @@ On Windows, building with Whisper (whisper.cpp) also needs:
 - libclang, with `LIBCLANG_PATH` set to its folder;
 - the release-flag fix in `tools/dev/env-windows.sh`, which you source in Git Bash before building (in PowerShell: `. tools\dev\env-windows.ps1`, which also selects the MSVC toolchain when rustup's default is GNU).
 
-GPU builds also need the Vulkan SDK (`VULKAN_SDK`), and are built with `--features vulkan`. On Windows they also need a short build folder, because MSBuild cannot write paths longer than 260 characters: source the script with `gpu` (`. tools\dev\env-windows.ps1 gpu`, or `. tools/dev/env-windows.sh gpu`), which sets `CARGO_TARGET_DIR` to a folder at the root of the drive.
+Builds for graphics cards also need the Vulkan SDK (`VULKAN_SDK`), and are made with `--features vulkan`. They run on PCs without Vulkan too. On Windows they also need a short build folder, because MSBuild cannot write paths longer than 260 characters: source the script with `gpu` (`. tools\dev\env-windows.ps1 gpu`, or `. tools/dev/env-windows.sh gpu`), which sets `CARGO_TARGET_DIR` to a folder at the root of the drive.
 
 On Linux (Ubuntu/Debian package names), building needs CMake, clang (libclang) and `libpulse0` (present on every desktop; `libpulse-dev` also works). Capture needs a running PulseAudio or PipeWire (`pipewire-pulse`) server, which desktops have. To run the Linux capture tests on your own machine (they add and remove virtual devices on the running server): `tools/ci/linux-audio-e2e.sh existing`.
 
@@ -565,7 +572,7 @@ SonicDiar is at version 0.1.0. Each milestone ended with a report giving the mea
 **Known limits**
 
 - **Linux and macOS capture** are validated in CI with virtual devices. A run on real hardware is still open for both.
-- **GPU acceleration** is a build option through Vulkan. The release builds run Whisper on the CPU, and no Metal option is exposed for macOS yet.
+- **Graphics cards** are used through Vulkan on Windows and Linux. It was tested on one laptop, with an NVIDIA RTX 2050; no AMD card and no Linux PC with a graphics card has run it yet. Release v0.1.0 has no package for graphics cards, and on macOS Whisper runs on the processor.
 - **No low-end PC has been tested.** With the test laptop held to 2 threads, Whisper `small` takes 0.68 s for a second of speech, which leaves some room: on an old two-core PC, English, Spanish, French and Chinese may still fall behind the speech. The recording is not affected, and the rest is transcribed after the session stops. Release builds of Whisper also need a processor with AVX2.
 - **IndicConformer uses about 2.6 GB of memory**, with the word and letter models of one language loaded. Its compact copy uses 0.9 GB and has to be made first, which takes about 5 GB of free memory; it was measured on one processor.
 - **Very short sentences can land in the wrong language.** Under about 1.5 s, more than one sentence in three in an Indian language does when all 15 languages are allowed.

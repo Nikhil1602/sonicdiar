@@ -5,12 +5,19 @@ name: release
 #   - C library: sonicdiar-<version>-<platform>.{zip,tar.gz} (library, header, licences)
 #   - Python wheels (abi3, Python 3.9+): sonicdiar-<version>-*.whl
 #   - npm package with prebuilt addons for every platform: sonicdiar-<version>.tgz
+#   - each of these once more for graphics cards (Windows and Linux, through Vulkan), with
+#     "vulkan" in the name. They also run on a PC without a graphics card or its driver
+#     (crates/sd-asr/src/vulkan.c).
 #   - THIRD-PARTY-LICENSES.md, an SBOM (CycloneDX) and SHA256SUMS
 # Every file gets a signed build-provenance attestation (Sigstore, verifiable with
 # `gh attestation verify <file> -R Nikhil1602/sonicdiar`).
+#
+# Started by hand ("Run workflow" on the Actions page), it builds and tests the same files and
+# keeps them with the run, as "packages". Nothing is released.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -19,6 +26,11 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # The Vulkan SDK: headers and the shader compiler. The checksums are LunarG's
+  # (https://sdk.lunarg.com/sdk/sha/<version>/<windows|linux>/<file>.json).
+  VULKAN_VERSION: 1.4.363.0
+  VULKAN_SHA256_WINDOWS: 94a82d378f7a5e3e54c9db7d2fb7016af136e14ac0a18dbf0f2f67a36352d141
+  VULKAN_SHA256_LINUX: 197962f5cbf80baf2775a03336a01cee7c8745686c65aaa70d3f751ade4d7e43
 
 jobs:
   build:
@@ -32,17 +44,25 @@ jobs:
             platform: windows-x64
           - os: ubuntu-22.04 # glibc 2.35: runs on Ubuntu 22.04+, Debian 12+, Fedora 36+
             platform: linux-x64
+          - os: windows-latest
+            platform: windows-x64-vulkan
+            vulkan: true
+          - os: ubuntu-22.04
+            platform: linux-x64-vulkan
+            vulkan: true
           - os: macos-15 # the oldest macOS image GitHub offers; the build targets macOS 12 (below)
             platform: macos-universal
     env:
       MACOSX_DEPLOYMENT_TARGET: "12.0"
+      FEATURES: ${{ matrix.vulkan && '--features vulkan' || '' }}
     steps:
       - uses: actions/checkout@v4
       - name: version matches the tag
         shell: bash
         run: |
           v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
-          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "::error::tag $GITHUB_REF_NAME but Cargo.toml says $v"; exit 1; }
+          [ "$GITHUB_EVENT_NAME" != push ] || [ "v$v" = "$GITHUB_REF_NAME" ] ||
+            { echo "::error::tag $GITHUB_REF_NAME but Cargo.toml says $v"; exit 1; }
           echo "VERSION=$v" >> $GITHUB_ENV
       - run: rustup show active-toolchain
       - uses: actions/setup-python@v5
@@ -62,6 +82,40 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends libpulse-dev
           echo 'GGML_NATIVE=OFF' >> $GITHUB_ENV
+      - name: Vulkan SDK (Windows)
+        if: matrix.vulkan && runner.os == 'Windows'
+        shell: bash
+        # copy_only: no changes to the system, so that the tests below see a PC without Vulkan.
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o vulkan.exe \
+            "https://sdk.lunarg.com/sdk/download/$VULKAN_VERSION/windows/vulkansdk-windows-X64-$VULKAN_VERSION.exe"
+          echo "$VULKAN_SHA256_WINDOWS *vulkan.exe" | sha256sum -c -
+          ./vulkan.exe --root "C:\\VulkanSDK\\$VULKAN_VERSION" --accept-licenses --default-answer \
+            --confirm-command install copy_only=1
+          rm vulkan.exe
+          "/c/VulkanSDK/$VULKAN_VERSION/Bin/glslc.exe" --version
+          ls -l "/c/VulkanSDK/$VULKAN_VERSION/Lib/vulkan-1.lib"
+          echo "VULKAN_SDK=C:\\VulkanSDK\\$VULKAN_VERSION" >> $GITHUB_ENV
+          # MSBuild writes no path longer than 260 characters, and whisper.cpp builds its shader
+          # tool about 230 below this folder.
+          echo 'CARGO_TARGET_DIR=C:\sdt' >> $GITHUB_ENV
+      - name: Vulkan SDK (Linux)
+        if: matrix.vulkan && runner.os == 'Linux'
+        # The library to link to is Ubuntu's: the SDK keeps its own in a folder that the build
+        # does not search. Ubuntu 22.04 has no glslc, and its headers are too old.
+        run: |
+          sudo apt-get install -y --no-install-recommends libvulkan-dev
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o vulkan.tar.xz \
+            "https://sdk.lunarg.com/sdk/download/$VULKAN_VERSION/linux/vulkansdk-linux-x86_64-$VULKAN_VERSION.tar.xz"
+          echo "$VULKAN_SHA256_LINUX *vulkan.tar.xz" | sha256sum -c -
+          tar xJf vulkan.tar.xz --wildcards '*/x86_64/bin/*' '*/x86_64/include/*' '*/x86_64/lib/*'
+          rm vulkan.tar.xz
+          sdk="$RUNNER_TEMP/$VULKAN_VERSION/x86_64"
+          "$sdk/bin/glslc" --version
+          ls -l "$sdk/include/vulkan/vulkan.hpp"
+          echo "VULKAN_SDK=$sdk" >> $GITHUB_ENV
       - name: build
         shell: bash
         run: |
@@ -72,7 +126,27 @@ jobs:
               cargo build --release --locked -p sonicdiar-ffi -p sonicdiar-node \
               --target x86_64-apple-darwin
           else
-            cargo build --release --locked -p sonicdiar-ffi -p sonicdiar-node
+            cargo build --release --locked -p sonicdiar-ffi -p sonicdiar-node $FEATURES
+          fi
+          out=target
+          [ -z "$CARGO_TARGET_DIR" ] || out=$(cygpath -u "$CARGO_TARGET_DIR")
+          echo "OUT=$out/release" >> $GITHUB_ENV
+      - name: a PC without Vulkan can load the graphics packages
+        if: matrix.vulkan
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            for f in sonicdiar.dll sonicdiar_node.dll; do
+              "/c/Program Files/LLVM/bin/llvm-readobj.exe" --coff-imports "$OUT/$f" > needs.txt
+              grep -q -i 'kernel32.dll' needs.txt
+              if grep -i 'vulkan' needs.txt; then echo "::error::$f needs vulkan-1.dll"; exit 1; fi
+            done
+          else
+            for f in libsonicdiar.so libsonicdiar_node.so; do
+              readelf -d "$OUT/$f" > needs.txt
+              grep -q 'NEEDED.*libc.so' needs.txt
+              if grep 'NEEDED.*vulkan' needs.txt; then echo "::error::$f needs libvulkan.so"; exit 1; fi
+            done
           fi
       - name: package the C library and the Node addons
         shell: bash
@@ -84,12 +158,12 @@ jobs:
           cp crates/sd-ffi/examples/smoke.c "$name/"
           case "$RUNNER_OS" in
             Windows)
-              cp target/release/sonicdiar.dll target/release/sonicdiar.dll.lib "$name/lib/"
-              cp target/release/sonicdiar_node.dll node-prebuilds/sonicdiar.win32-x64.node
+              cp "$OUT/sonicdiar.dll" "$OUT/sonicdiar.dll.lib" "$name/lib/"
+              cp "$OUT/sonicdiar_node.dll" node-prebuilds/sonicdiar.win32-x64.node
               7z a -bd "dist/$name.zip" "$name" >/dev/null ;;
             Linux)
-              cp target/release/libsonicdiar.so target/release/libsonicdiar.a "$name/lib/"
-              cp target/release/libsonicdiar_node.so node-prebuilds/sonicdiar.linux-x64.node
+              cp "$OUT/libsonicdiar.so" "$OUT/libsonicdiar.a" "$name/lib/"
+              cp "$OUT/libsonicdiar_node.so" node-prebuilds/sonicdiar.linux-x64.node
               tar czf "dist/$name.tar.gz" "$name" ;;
             macOS)
               lipo -create target/release/libsonicdiar.dylib \
@@ -107,15 +181,60 @@ jobs:
         shell: bash
         run: |
           pip install "maturin>=1.7,<2"
+          if [ -n "$FEATURES" ]; then
+            # The version of the wheel tells the two apart: 0.1.0+vulkan.
+            sed -i 's/^dynamic = \["version"\]/version = "'"$VERSION"'+vulkan"/' bindings/python/pyproject.toml
+            grep '^version = .*+vulkan"' bindings/python/pyproject.toml
+          fi
           case "$RUNNER_OS" in
-            Linux) maturin build --release --locked -m bindings/python/Cargo.toml -o dist --compatibility linux ;;
+            Linux) maturin build --release --locked -m bindings/python/Cargo.toml -o dist --compatibility linux $FEATURES ;;
             macOS) rustup target add x86_64-apple-darwin
                    GGML_NATIVE=OFF maturin build --release --locked -m bindings/python/Cargo.toml -o dist \
                      --target universal2-apple-darwin ;;
-            *) maturin build --release --locked -m bindings/python/Cargo.toml -o dist ;;
+            *) maturin build --release --locked -m bindings/python/Cargo.toml -o dist $FEATURES ;;
           esac
+          ls -l dist
+      - name: smoke tests
+        shell: bash
+        run: |
           pip install dist/*.whl
-          python bindings/python/tests/smoke.py
+          mkdir -p bindings/node/prebuilds
+          cp node-prebuilds/* bindings/node/prebuilds/
+          smoke() {
+            echo "== $1"
+            python bindings/python/tests/smoke.py
+            node bindings/node/test/smoke.js
+          }
+          if [ -z "$FEATURES" ]; then
+            smoke "this runner"
+          elif [ "$RUNNER_OS" = Windows ]; then
+            [ -f /c/Windows/System32/vulkan-1.dll ] && has=a || has=no
+            echo "::notice::tested on a PC with $has Vulkan library"
+            smoke "$has Vulkan library"
+            SONICDIAR_NO_GPU=1 smoke "graphics card kept out"
+          else
+            sudo apt-get remove -y libvulkan1 > /dev/null
+            if ldconfig -p | grep libvulkan.so.1; then echo "::error::still there"; exit 1; fi
+            smoke "no Vulkan library"
+            sudo apt-get install -y --no-install-recommends libvulkan1 > /dev/null
+            smoke "no graphics driver"
+            # Mesa draws on the processor. whisper.cpp passes over such a card unless it is named.
+            sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers > /dev/null
+            smoke "no graphics card"
+            GGML_VK_VISIBLE_DEVICES=0 smoke "a software graphics card"
+          fi
+      - name: Whisper on a software graphics card (Linux)
+        # The only run of Whisper through Vulkan that a runner can do. It shows that the
+        # computing works there, not how fast a real card is.
+        if: matrix.vulkan && runner.os == 'Linux' && github.event_name == 'workflow_dispatch'
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          sudo apt-get install -y --no-install-recommends libvulkan-dev > /dev/null # to link to
+          cargo build --release --locked -p sdctl $FEATURES
+          "$OUT/sdctl" models fetch --only whisper-small-q8
+          GGML_VK_VISIBLE_DEVICES=0 "$OUT/sdctl" asr machine --time models/ggml-small-q8_0.bin | tee machine.txt
+          grep -q '^graphics card 0' machine.txt
       - uses: actions/upload-artifact@v4
         with:
           name: dist-${{ matrix.platform }}
@@ -141,13 +260,21 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           pattern: node-*
-          path: bindings/node/prebuilds
-          merge-multiple: true
-      - name: npm package (all platforms)
+          path: node-addons
+      - name: npm packages (all platforms)
         run: |
           cp LICENSE-MIT LICENSE-APACHE bindings/node/
-          ls bindings/node/prebuilds
-          (cd bindings/node && npm pack --pack-destination ../../dist)
+          pack() {
+            rm -rf bindings/node/prebuilds && mkdir bindings/node/prebuilds
+            for p in "$@"; do cp "node-addons/node-$p"/* bindings/node/prebuilds/; done
+            ls -l bindings/node/prebuilds
+            [ "$(ls bindings/node/prebuilds | wc -l)" = 4 ]
+            (cd bindings/node && npm pack --pack-destination ../../dist)
+          }
+          pack windows-x64 linux-x64 macos-universal
+          v=$(node -p "require('./bindings/node/package.json').version")
+          (cd bindings/node && npm version "$v-vulkan" --no-git-tag-version)
+          pack windows-x64-vulkan linux-x64-vulkan macos-universal
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-about,cargo-cyclonedx
@@ -159,11 +286,18 @@ jobs:
           cargo cyclonedx --manifest-path crates/sd-ffi/Cargo.toml --format json --override-filename sbom
           mv crates/sd-ffi/sbom.json dist/sonicdiar-sbom.cdx.json
       - name: checksums
-        run: (cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS)
+        run: (cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS && ls -l)
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'push'
+        with:
+          name: packages
+          path: dist/*
       - uses: actions/attest-build-provenance@v2
+        if: github.event_name == 'push'
         with:
           subject-path: dist/*
       - name: release
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -174,6 +308,10 @@ jobs:
           - **C**: \`sonicdiar-$v-<platform>\` (library + \`sonicdiar.h\`).
           - **Python** (3.9+): \`pip install <the .whl for your platform>\`.
           - **Node.js** (18+, Electron): \`npm install ./sonicdiar-$v.tgz\`.
+
+          **With a graphics card** (NVIDIA, AMD or Intel; Windows and Linux), take the files with
+          \`vulkan\` in the name. They run the more accurate speech model on the card, and the
+          same as the others on a PC without one. They are larger.
 
           Models are not bundled: fetch them on first use (\`fetch_models\` / \`sd_models_fetch\`);
           every file is checked against SHA-256 hashes built into the library.

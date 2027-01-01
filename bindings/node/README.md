@@ -17,5 +17,8 @@ for await (const event of session.events({ seconds: 30 })) {
 console.log(session.summary);
 ```
 
+The package with `vulkan` in its name (Windows and Linux) runs Whisper on a graphics card where there
+is one that is fast enough, and on the processor everywhere else.
+
 Waiting for events and stopping run off the JavaScript thread (Promises). See the repository's
 `docs/sdk.md` for the configuration, every event and the platform notes.
