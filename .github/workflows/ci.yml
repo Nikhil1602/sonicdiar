@@ -106,7 +106,7 @@ jobs:
           fi
           status=${PIPESTATUS[0]}
           # Short annotations (GitHub keeps about 10 per kind and step).
-          grep -E "^(system|mic|30 s|after switch|switch|removal|reappear): " e2e.log | head -10 | cut -c1-300 | while IFS= read -r l; do echo "::notice::$l"; done
+          grep -E "^(defaults|system|mic|30 s|after switch|switch|removal|reappear): " e2e.log | head -10 | cut -c1-300 | while IFS= read -r l; do echo "::notice::$l"; done
           grep -E "^pulse diag" e2e.log | head -10 | cut -c1-330 | while IFS= read -r l; do echo "::warning::$l"; done
           grep -E "panicked at|^Error|e2e:" e2e.log | grep -v RTKit | head -10 | cut -c1-300 | while IFS= read -r l; do echo "::error::$l"; done
           exit $status

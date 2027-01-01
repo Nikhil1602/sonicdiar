@@ -31,6 +31,11 @@ case "$server" in
     # Their logs go to files: they warn a lot without a real-time kit, which is harmless.
     pipewire 2>/tmp/pipewire.log & pids+=($!)
     sleep 1
+    # The session manager and the PulseAudio server connect to this socket when they start.
+    for _ in $(seq 1 50); do
+      [ -S "$XDG_RUNTIME_DIR/pipewire-0" ] && break
+      sleep 0.2
+    done
     wireplumber 2>/tmp/wireplumber.log & pids+=($!)
     pipewire-pulse 2>/tmp/pipewire-pulse.log & pids+=($!)
     ;;
@@ -59,6 +64,45 @@ load() {
     sleep 0.4
   done
   echo "e2e: pactl load-module $* failed: $out"
+  server_logs
+  return 1
+}
+
+# The end of the PipeWire daemons' logs, for a set-up that fails (in CI, lines that start with
+# "e2e:" become annotations).
+server_logs() {
+  [ "$server" = pipewire ] || return 0
+  local name state
+  for name in wireplumber pipewire-pulse pipewire; do
+    if pgrep -x "$name" >/dev/null 2>&1; then state="is running"; else state="is not running"; fi
+    echo "e2e: $name $state; its log ends:"
+    grep -v RTKit "/tmp/$name.log" 2>/dev/null | tail -n 3 | cut -c1-250 | sed 's/^/e2e:   /' || true
+  done
+}
+
+# What the server reports as its default sink or source.
+current_default() { # current_default sink|source
+  LC_ALL=C pactl info 2>/dev/null | sed -n "s/^Default ${1^}: //p"
+}
+
+# Makes a device the default. On PipeWire the defaults are kept by the session manager
+# (WirePlumber, in its "default" metadata), which is ready a moment after pipewire-pulse
+# answers: until then pactl fails with "Failure: Not supported". So this retries for 30 s, and
+# then gives the server up to 5 s to report the device as its default.
+set_default() { # set_default sink|source <name>
+  local kind=$1 name=$2 out=""
+  for _ in $(seq 1 75); do
+    if out=$(pactl "set-default-$kind" "$name" 2>&1); then
+      for _ in $(seq 1 25); do
+        [ "$(current_default "$kind")" = "$name" ] && return 0
+        sleep 0.2
+      done
+      return 0
+    fi
+    sleep 0.4
+  done
+  echo "e2e: pactl set-default-$kind $name still fails after 30 s: $out"
+  server_logs
   return 1
 }
 
@@ -73,8 +117,9 @@ for _ in $(seq 1 50); do
   pactl list short sources | grep -q e2e_mic && break
   sleep 0.2
 done
-pactl set-default-sink e2e_speaker
-pactl set-default-source e2e_mic
+set_default sink e2e_speaker
+set_default source e2e_mic
+echo "defaults: sink $(current_default sink), source $(current_default source)"
 echo "--- sinks"; pactl list short sinks
 echo "--- sources"; pactl list short sources
 
