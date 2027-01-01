@@ -182,8 +182,7 @@ a session the same engine code does it, which a test with stand-in engines cover
 ## Limits
 
 * Graphics cards need a package with `vulkan` in its name, or a build with `--features vulkan`
-  ([sdk.md](sdk.md)). Release v0.1.0 has no such package. On macOS Whisper runs on the
-  processor.
+  ([sdk.md](sdk.md)). Releases have had one since v0.2.0. On macOS Whisper runs on the processor.
 * The first session on a graphics card takes longer to start, because its driver prepares the
   programs the card runs: up to 25 s was seen, and 7 to 9 s afterwards.
 * The compact copy of IndicConformer has to be made once, which itself takes about 5 GB of free

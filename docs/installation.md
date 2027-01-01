@@ -49,13 +49,6 @@ Windows is 20.5 MB, and 4.3 MB without. The Indian languages run on the processo
 same result. On macOS there is one package, and it uses the processor. Both figures come from the same
 12 recordings ([report](automatic-settings.md)).
 
-> [!IMPORTANT]
-> **The published release is v0.1.0, and these guides describe the current source code,** which is
-> newer. The `vulkan` packages, the automatic choice of the model, `custom_words`,
-> `english_as_english`, `mixed_speech` and the compact copy are not in v0.1.0. To use them today,
-> [build from source](#build-from-source). With v0.1.0, name the model yourself, as shown in
-> [step 3](#with-release-v010).
-
 ## 2. Install it
 
 Download the file for your system from the
@@ -126,14 +119,11 @@ await sd.fetchModels('models', 'diar');
 
 **C:** `sd_models_fetch("models", "core", NULL, NULL, NULL)`, and the same for the other groups.
 
-### With release v0.1.0
+### If you used 0.1.0
 
-That version does not know `"auto"`. Download Whisper small and name it in the settings:
-
-```python
-sd.fetch_models("models", only="whisper-small")
-config = {"transcription": {"whisper_model": "ggml-small.bin"}}
-```
+The models you downloaded can stay. Fetch `"auto"` once all the same: on a PC without a graphics card, the
+large Whisper model of 0.1.0 falls behind live speech. What else changes is in the
+[changelog](../CHANGELOG.md#updating-from-010).
 
 ## 4. Check that it works
 

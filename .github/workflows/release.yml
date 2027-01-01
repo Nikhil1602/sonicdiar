@@ -63,6 +63,10 @@ jobs:
           v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
           [ "$GITHUB_EVENT_NAME" != push ] || [ "v$v" = "$GITHUB_REF_NAME" ] ||
             { echo "::error::tag $GITHUB_REF_NAME but Cargo.toml says $v"; exit 1; }
+          grep -q "\"version\": \"$v\"" bindings/node/package.json ||
+            { echo "::error::bindings/node/package.json has another version than $v"; exit 1; }
+          grep -q "^## $v\$" CHANGELOG.md || # the release page shows this section
+            { echo "::error::CHANGELOG.md has no section '## $v'"; exit 1; }
           echo "VERSION=$v" >> $GITHUB_ENV
       - run: rustup show active-toolchain
       - uses: actions/setup-python@v5
@@ -183,7 +187,7 @@ jobs:
         run: |
           pip install "maturin>=1.7,<2"
           if [ -n "$FEATURES" ]; then
-            # The version of the wheel tells the two apart: 0.1.0+vulkan.
+            # The version of the wheel tells the two apart: 0.2.0+vulkan.
             sed -i 's/^dynamic = \["version"\]/version = "'"$VERSION"'+vulkan"/' bindings/python/pyproject.toml
             grep '^version = .*+vulkan"' bindings/python/pyproject.toml
           fi
@@ -303,6 +307,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           v=${GITHUB_REF_NAME#v}
+          # This version's section of the changelog. Its links are relative to the repository.
+          changes=$(awk -v h="## $v" '$0 == h { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md |
+            sed "s#](docs/#](https://github.com/${{ github.repository }}/blob/$GITHUB_REF_NAME/docs/#g")
           cat > notes.md <<EOF
           SonicDiar $v: meeting audio capture SDK for Windows, macOS and Linux.
 
@@ -318,6 +325,9 @@ jobs:
           every file is checked against SHA-256 hashes built into the library.
           Integration guide: docs/sdk.md. Licence: MIT OR Apache-2.0; third-party licences in
           THIRD-PARTY-LICENSES.md. Verify a file: \`gh attestation verify <file> -R ${{ github.repository }}\`.
+
+          ## What is new
+          $changes
           EOF
           # A re-pushed tag replaces its release.
           gh release delete "$GITHUB_REF_NAME" --yes 2>/dev/null || true

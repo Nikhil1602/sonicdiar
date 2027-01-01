@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/sd-core", "crates/sd-journal", "crates/sd-capture", "crates/sd-engine", "crates/sd-dsp", "crates/sd-vad", "crates/sd-asr", "crates/sd-diar", "crates/sonicdiar", "crates/sd-ffi", "bindings/python", "bindings/node", "tools/sdctl", "tools/ui"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.94"
 publish = false

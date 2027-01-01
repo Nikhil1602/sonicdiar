@@ -64,7 +64,7 @@ Every file has a **build-provenance attestation**: a keyless Sigstore signature 
 
 1. **Publishing to PyPI and npm:** releases are on GitHub only (your decision). Adding the registries later needs their accounts and tokens.
 2. **CPU transcription speed.** Done after M8 ([asr-speed.md](asr-speed.md)): shortened encoder windows made Whisper `small` 2.1× faster (RTF 0.73 → 0.35, same accuracy), so it keeps up live on a laptop CPU. large-v3-turbo gained 1.2–1.7× but stays slower than real time without a GPU. Still open: the low-spec benchmark (2 threads, peak RAM).
-3. **GPU builds** (Vulkan). Added in January 2027: the release workflow also builds each Windows and Linux package for graphics cards ([sdk.md](sdk.md)), from the release after v0.1.0 on.
+3. **GPU builds** (Vulkan). Added in January 2027: the release workflow also builds each Windows and Linux package for graphics cards ([sdk.md](sdk.md)), from v0.2.0 on.
 4. **Linux wheels** are tagged `linux_x86_64`, not manylinux, because they depend on the system's libpulse (LGPL), which must not be bundled.
 5. **Code signing of binaries:** Windows Authenticode and Apple notarization need paid certificates. Unsigned libraries work when an application loads them; an app that ships them is signed by its own developer.
 6. **API stability:** `SD_API_VERSION` 1, and events and configuration at their first version. From now on, changes should only add fields.

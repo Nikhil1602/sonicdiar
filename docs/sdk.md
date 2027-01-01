@@ -21,8 +21,7 @@ and exchange the same configuration and events as JSON.
 
 Downloads: the GitHub Releases of the repository.
 
-**With or without a graphics card.** From the first release after v0.1.0, each package for Windows
-and Linux also comes with `vulkan` in its name:
+**With or without a graphics card.** Each package for Windows and Linux also comes with `vulkan` in its name:
 
 | | Plain | `vulkan` |
 |---|---|---|

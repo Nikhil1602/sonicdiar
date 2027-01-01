@@ -54,7 +54,7 @@ typedef struct sd_session sd_session;
  * {"step": "downloading", "id": "silero-vad-16k", "bytes": 1289603, ...}. */
 typedef void (*sd_progress_fn)(const char *json, void *user);
 
-/* The library version, e.g. "0.1.0". Static; do not free. */
+/* The library version, e.g. "0.2.0". Static; do not free. */
 const char *sd_version(void);
 /* SD_API_VERSION of the library (compare with the header's). */
 int sd_api_version(void);

@@ -61,7 +61,7 @@ It is a building block for programmers and not a finished application. You add i
 
 All numbers on this page were measured on one Windows laptop, and the [benchmarks](docs/benchmarks.md) say how. The accuracy figures come from people reading aloud. **In a lively meeting, expect more errors;** how many has not been measured yet.
 
-> **Status: version 0.1.0.** Windows is tested on real hardware. macOS and Linux are tested mostly on virtual devices. See [Platforms](#platforms) and [Known limits](#known-limits).
+> **Version 0.2.0** ([what is new](CHANGELOG.md)). Windows is tested on real hardware. macOS and Linux are tested mostly on virtual devices. See [Platforms](#platforms) and [Known limits](#known-limits).
 
 ## Contents
 
@@ -96,8 +96,7 @@ Both also run on a PC without a graphics card, and for the Indian languages they
 
 **3. Download the speech models,** once. The [first transcript](#your-first-transcript) below does it. The Indian languages need [a few more steps](docs/installation.md#indian-languages).
 
-> [!IMPORTANT]
-> This page describes the current source code, which is newer than the published release v0.1.0. The `vulkan` packages and the automatic choice of the model come with the next release. Until then, [build from source](docs/installation.md#build-from-source), or follow the [steps for v0.1.0](docs/installation.md#with-release-v010).
+**Coming from 0.1.0?** See [what is new and what to check](CHANGELOG.md#updating-from-010).
 
 ## Your first transcript
 
@@ -388,7 +387,7 @@ Spoken numbers become digits in all 11 Indian languages.
 | Builds and passes its tests | Windows 11, and in [CI](docs/glossary.md#ci) | in CI | in CI |
 | Recording on real devices | **Tested,** up to 4 hours | One MacBook Air: 60 s from both sources without a gap. Changing devices is not tested yet | Not yet. Tested in CI with virtual devices |
 | Live text and speakers | **Tested** on a processor and on an NVIDIA card | Builds; not tested | Builds; not tested |
-| Graphics card | NVIDIA, AMD, Intel, through [Vulkan](docs/glossary.md#vulkan). Tested on an NVIDIA RTX 2050 | Not used | As on Windows; not tested |
+| Graphics card | NVIDIA, AMD, Intel, through [Vulkan](docs/glossary.md#vulkan). Tested on an NVIDIA RTX 2050 | Not used | As on Windows. Tested in CI with a simulated card only |
 
 ## Known limits
 
@@ -473,6 +472,7 @@ The words you need to follow this page. The [full glossary](docs/glossary.md) ex
 | [Command line](docs/command-line.md) | Recording, transcribing and measuring from a terminal |
 | [Benchmarks](docs/benchmarks.md) | Every result, with charts |
 | [Glossary](docs/glossary.md) | Every technical word in plain words |
+| [Changelog](CHANGELOG.md) | What is new in each version, and what to check when updating |
 | [Research reports](#research-reports) | The measurements in full |
 | [Roadmap](docs/roadmap.md), [architecture proposal](docs/architecture-proposal.md) | The plan, and the original design |
 
