@@ -125,7 +125,7 @@ fn read_wav(path: &Path) -> Result<Vec<f32>, Box<dyn std::error::Error>> {
     })
 }
 
-fn vad_regions(pcm: &[f32]) -> Result<Vec<(u64, u64)>, Box<dyn std::error::Error>> {
+pub(crate) fn vad_regions(pcm: &[f32]) -> Result<Vec<(u64, u64)>, Box<dyn std::error::Error>> {
     let mut vad = sd_vad::SileroVad::new("models/silero_vad_16k_op15.onnx")?;
     let mut seg = sd_vad::Segmenter::new(sd_vad::SegmenterConfig::default());
     let mut probs = Vec::new();

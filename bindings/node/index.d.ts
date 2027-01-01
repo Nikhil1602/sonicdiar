@@ -18,6 +18,8 @@ export interface ModelInfo {
   size: number;
   license: string;
   present: boolean;
+  /** The Whisper model for this PC; fetchModels(dir, 'asr', 'auto') downloads it. */
+  recommended: boolean;
 }
 
 export interface Transcription {
@@ -26,11 +28,12 @@ export interface Transcription {
   languages?: string[];
   /** Mixed speech (Hindi with English words): 'native' writes a sentence that could be either in the Indian language, word for word; clearly English sentences stay English. */
   mixed_speech?: 'auto' | 'native';
+  /** A model file, or 'auto' (the default): the best installed model that keeps up with speech on this PC. null: Whisper off. */
   whisper_model?: string | null;
   /** IndicConformer for the Indian languages; null (the default): on when it is installed. */
   indic?: boolean | null;
-  /** IndicConformer with 8-bit weights (`encoder.int8.onnx`, made once by tools/models/quantize_indicconformer.py): about a third of the memory. */
-  indic_compact?: boolean;
+  /** IndicConformer with 8-bit weights (`encoder.int8.onnx`, made once by tools/models/quantize_indicconformer.py): about a third of the memory. null (the default): used when memory is short or the processor has few cores. */
+  indic_compact?: boolean | null;
   /** Language-model directory; null (the default): `<models_dir>/lm` when it exists; 'none': off. */
   indic_lm?: string | null;
   partials?: boolean;
@@ -46,7 +49,8 @@ export interface Transcription {
    * listed word. Keep the list to the words of the session.
    */
   custom_words?: string[];
-  gpu?: boolean;
+  /** Whisper on a graphics card; null (the default): if the PC has one that this build can use. */
+  gpu?: boolean | null;
   gpu_device?: number;
   threads?: number | null;
 }
@@ -104,6 +108,8 @@ export type Event =
   | { type: 'journal_paused'; free_bytes: number }
   | { type: 'journal_resumed'; free_bytes: number }
   | { type: 'warning'; message: string }
+  /** Which models transcribe: once at the start, and again if the session changed to a lighter one. */
+  | { type: 'models'; whisper: string | null; graphics_card: string | null; indic: boolean; indic_compact: boolean; reason: string }
   | { type: 'health'; elapsed: number; sources: SourceHealth[] };
 
 export interface SourceHealth {

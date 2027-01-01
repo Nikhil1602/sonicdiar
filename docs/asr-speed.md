@@ -56,7 +56,7 @@ transcription. On a laptop CPU this made live transcripts fall behind (M8 open i
   - A 6 s detection window (300 frames) confused one Hindi clip; 10 s did not.
 - **Without the plausibility check,** a 64-frame margin raised the Spanish WER to 10.1 % and the French WER to 17.2 % (run-on text).
 
-### Whisper large-v3-turbo q5 (`ggml-large-v3-turbo-q5_0.bin`, the SDK's default model)
+### Whisper large-v3-turbo q5 (`ggml-large-v3-turbo-q5_0.bin`)
 
 | | en WER | es WER | fr WER | zh CER | hi WER | Language ID | RTF |
 |---|---|---|---|---|---|---|---|
@@ -78,8 +78,12 @@ Accuracy is identical (10 clips per language, paired).
 
 | Machine | Live transcription |
 |---|---|
-| CPU only (laptop, 12 threads) | Use Whisper `small`: 0.35× real time, so it keeps up live. The large models fall behind. |
+| CPU only (laptop, 12 threads) | Whisper `small`: 0.35× real time, so it keeps up live. The large models fall behind. |
 | GPU (Vulkan build) | large-v3-turbo keeps up: final text p50 1.8 s after the speech ends (M3 report §6). |
+
+A session picks the model by itself, and there is an 8-bit copy of `small` that is faster still
+([automatic-settings.md](automatic-settings.md)). The figures above are for whole clips of 11 s
+on average. Sentences of a live session are shorter, and cost more for each second of speech.
 
 From these numbers, a short utterance (11 s on average in FLEURS) now takes about 4 s with
 `small`, down from about 8 s.

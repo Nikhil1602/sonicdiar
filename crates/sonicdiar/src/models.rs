@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::auto::{self, Machine};
 use crate::{Error, Result};
 
 const MANIFEST: &str = include_str!("../../../models/manifest.json");
@@ -130,6 +131,9 @@ pub struct ModelInfo {
     pub license: String,
     /// Present and verified (size and SHA-256).
     pub present: bool,
+    /// The Whisper model for this PC: the one `whisper_model: "auto"` takes when it is
+    /// installed. [`fetch`] downloads it by the id `"auto"`.
+    pub recommended: bool,
 }
 
 /// What [`fetch`] is doing, for progress reporting.
@@ -165,6 +169,7 @@ fn selected(e: &Entry, group: &str, only: Option<&str>) -> bool {
 /// Lists every item in the manifest (and this platform's runtime) with whether it is present.
 pub fn list(dir: &Path) -> Vec<ModelInfo> {
     let m = manifest();
+    let recommended = Machine::detect().recommended_whisper();
     let mut out: Vec<ModelInfo> = m
         .models
         .iter()
@@ -175,6 +180,7 @@ pub fn list(dir: &Path) -> Vec<ModelInfo> {
             size: e.size,
             license: e.license.clone(),
             present: file_ok(dir, &e.file, e.size, &e.sha256),
+            recommended: e.file == recommended,
         })
         .collect();
     for b in &m.bundles {
@@ -190,6 +196,7 @@ pub fn list(dir: &Path) -> Vec<ModelInfo> {
                     .files
                     .iter()
                     .all(|f| file_ok(&bdir, &f.file, f.size, &f.sha256)),
+                recommended: false,
             });
         }
     }
@@ -201,9 +208,16 @@ pub fn list(dir: &Path) -> Vec<ModelInfo> {
             size: r.size,
             license: r.license.clone(),
             present: file_ok(dir, &r.file, r.size, &r.sha256),
+            recommended: false,
         });
     }
     out
+}
+
+/// The manifest's id of a model file.
+pub(crate) fn id_of(file: &str) -> Option<String> {
+    let m = manifest();
+    m.models.into_iter().find(|e| e.file == file).map(|e| e.id)
 }
 
 /// Whether IndicConformer is installed in `dir`: every file of its bundle is there with the
@@ -244,6 +258,7 @@ pub fn indic_compact_installed(dir: &Path) -> bool {
 
 /// Downloads the missing or mismatching files of `group` (or only `only`, an id), and this
 /// platform's ONNX Runtime library, into `dir`. Every file is checked against the manifest.
+/// The id `"auto"` is the Whisper model that suits this PC ([`ModelInfo::recommended`]).
 pub fn fetch(
     dir: &Path,
     group: &str,
@@ -251,6 +266,10 @@ pub fn fetch(
     progress: &mut dyn FnMut(Progress),
 ) -> Result<()> {
     std::fs::create_dir_all(dir).map_err(|e| Error::Models(format!("{}: {e}", dir.display())))?;
+    let suits = (only == Some(auto::AUTO))
+        .then(|| id_of(Machine::detect().recommended_whisper()))
+        .flatten();
+    let only = suits.as_deref().or(only);
     let m = manifest();
     for e in m.models.iter().filter(|e| selected(e, group, only)) {
         if file_ok(dir, &e.file, e.size, &e.sha256) {

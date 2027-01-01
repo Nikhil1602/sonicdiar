@@ -18,6 +18,7 @@
 
 use std::path::PathBuf;
 use std::sync::{Mutex, Once};
+use std::time::{Duration, Instant};
 
 use whisper_rs::{
     FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState,
@@ -85,10 +86,87 @@ pub struct WhisperEngine {
 
 static LOG_HOOKS: Once = Once::new();
 
+/// Why [`runs_here`] can be false, for the user.
+pub const NEEDS_AVX2: &str = "this build of Whisper needs a processor with the AVX2, FMA and F16C \
+     instructions, and this one does not have them; build SonicDiar on this machine, or use \
+     IndicConformer alone (the Indian languages)";
+
+/// Whether this processor can run the Whisper in this build. whisper.cpp picks its
+/// instructions when it is compiled, and calling it without them ends the process. The
+/// release builds (`GGML_NATIVE=OFF`) need AVX2, FMA and F16C on x86-64: Intel Core from 2013
+/// on and AMD from 2015 on have them, and many Pentium and Celeron processors do not. Any
+/// other build is made for the machine that compiled it.
+pub fn runs_here() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    if option_env!("GGML_NATIVE").is_some_and(|v| v.eq_ignore_ascii_case("off")) {
+        return is_x86_feature_detected!("avx2")
+            && is_x86_feature_detected!("fma")
+            && is_x86_feature_detected!("f16c");
+    }
+    true
+}
+
+/// A graphics card that whisper.cpp can use, in a build with GPU support.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphicsCard {
+    /// For [`WhisperConfig::gpu_device`].
+    pub index: i32,
+    pub name: String,
+    /// Graphics built into the processor, which share its memory.
+    pub built_in: bool,
+    /// Bytes: the card's own memory, or for `built_in` what it may take of the system's.
+    pub memory_total: u64,
+    pub memory_free: u64,
+}
+
+/// The graphics cards, in the order of [`WhisperConfig::gpu_device`]. Empty in a build without
+/// GPU support, and on a processor this build's Whisper cannot run on.
+pub fn graphics_cards() -> Vec<GraphicsCard> {
+    use whisper_rs::whisper_rs_sys as sys;
+    if !runs_here() {
+        return Vec::new();
+    }
+    LOG_HOOKS.call_once(whisper_rs::install_logging_hooks);
+    let mut out = Vec::new();
+    // SAFETY: ggml fills its device list once and keeps the devices for the life of the
+    // process. Every index is below the count, and `description` is a NUL-terminated string
+    // owned by its device.
+    unsafe {
+        for i in 0..sys::ggml_backend_dev_count() {
+            let dev = sys::ggml_backend_dev_get(i);
+            let kind = sys::ggml_backend_dev_type(dev);
+            let built_in = kind == sys::ggml_backend_dev_type_GGML_BACKEND_DEVICE_TYPE_IGPU;
+            if !built_in && kind != sys::ggml_backend_dev_type_GGML_BACKEND_DEVICE_TYPE_GPU {
+                continue;
+            }
+            let (mut free, mut total) = (0usize, 0usize);
+            sys::ggml_backend_dev_memory(dev, &mut free, &mut total);
+            let name = sys::ggml_backend_dev_description(dev);
+            out.push(GraphicsCard {
+                index: out.len() as i32,
+                name: if name.is_null() {
+                    "graphics card".into()
+                } else {
+                    std::ffi::CStr::from_ptr(name)
+                        .to_string_lossy()
+                        .into_owned()
+                },
+                built_in,
+                memory_total: total as u64,
+                memory_free: free as u64,
+            });
+        }
+    }
+    out
+}
+
 impl WhisperEngine {
     pub fn new(cfg: WhisperConfig) -> Result<Self> {
         // whisper.cpp logs to stderr by default; route it through `tracing` instead.
         LOG_HOOKS.call_once(whisper_rs::install_logging_hooks);
+        if !runs_here() {
+            return Err(AsrError::Engine(NEEDS_AVX2.into()));
+        }
         if !cfg.model.exists() {
             return Err(AsrError::MissingModel(cfg.model.display().to_string()));
         }
@@ -153,6 +231,17 @@ impl WhisperEngine {
         }
         out.sort_by(|a, b| b.1.total_cmp(&a.1));
         Ok(out)
+    }
+
+    /// How long this model takes to detect the language of 3 s of silence on this machine:
+    /// one run of the encoder over the detection window and one decoder step. The second of
+    /// two runs counts, because the first one on a graphics card also compiles its programs.
+    pub fn trial(&self) -> Result<Duration> {
+        let silence = vec![0.0; 3 * 16_000];
+        self.detect_language(&silence, &[Language::English])?;
+        let t = Instant::now();
+        self.detect_language(&silence, &[Language::English])?;
+        Ok(t.elapsed())
     }
 
     /// Transcribes one segment (16 kHz mono, any length; whisper.cpp windows internally).

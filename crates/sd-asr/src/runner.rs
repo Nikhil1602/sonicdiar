@@ -139,6 +139,15 @@ pub struct AsrRunner {
     /// When each queued final became available, per source, in queue order (finals of one
     /// source are handed out in order, whether from a segment end or a long-speech split).
     final_ready: [VecDeque<Instant>; 2],
+    replacements: Option<Receiver<Replacement>>,
+}
+
+/// Engines to go on with in place of the current ones ([`AsrRunner::with_replacements`]).
+pub struct Replacement {
+    pub router: Router,
+    pub detector: Option<Arc<dyn LanguageDetector>>,
+    /// Called once they have taken over, before the next job.
+    pub taken: Box<dyn FnOnce() + Send>,
 }
 
 impl AsrRunner {
@@ -161,6 +170,7 @@ impl AsrRunner {
             speaker_of: HashMap::new(),
             emitted: HashMap::new(),
             final_ready: [VecDeque::new(), VecDeque::new()],
+            replacements: None,
         }
     }
 
@@ -168,6 +178,22 @@ impl AsrRunner {
     pub fn with_speakers(mut self, tracker: Box<dyn SpeakerTracker>) -> Self {
         self.speakers = Some(tracker);
         self
+    }
+
+    /// Changes to the engines that arrive on `replacements`, between two jobs. What is queued
+    /// is kept and goes to the new engines; the languages and speakers of the session stay.
+    pub fn with_replacements(mut self, replacements: Receiver<Replacement>) -> Self {
+        self.replacements = Some(replacements);
+        self
+    }
+
+    fn take_replacement(&mut self) {
+        let Some(r) = self.replacements.as_ref().and_then(|c| c.try_recv().ok()) else {
+            return;
+        };
+        self.router = r.router;
+        self.detector = r.detector;
+        (r.taken)();
     }
 
     /// Fills in the speakers of a final as it is emitted.
@@ -393,6 +419,7 @@ impl AsrRunner {
     }
 
     fn execute(&mut self, job: Job, emit: &mut impl FnMut(AsrEvent)) {
+        self.take_replacement();
         let ready = match job.kind {
             JobKind::Partial => self.available_at[job.source as usize],
             JobKind::Final { .. } => self.final_ready[job.source as usize].pop_front(),

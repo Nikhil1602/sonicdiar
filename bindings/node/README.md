@@ -8,9 +8,9 @@ languages and speaker labels. Prebuilt for win32-x64, linux-x64, darwin-arm64 an
 const sd = require('sonicdiar');
 
 await sd.fetchModels('models', 'core');                 // once (~50 MB)
-await sd.fetchModels('models', 'asr', 'whisper-small');  // for transcription (~490 MB)
+await sd.fetchModels('models', 'asr', 'auto');           // the Whisper model for this PC (260-570 MB)
 
-const session = new sd.Session({ transcription: { whisper_model: 'ggml-small.bin' } });
+const session = new sd.Session({ transcription: {} });
 for await (const event of session.events({ seconds: 30 })) {
   if (event.type === 'final') console.log(event.source, event.speaker, event.text);
 }

@@ -171,6 +171,7 @@ pub fn run(args: Args) -> CliResult {
                 )
             }
             RecorderEvent::Warning { message } => println!("  ! {message}"),
+            RecorderEvent::AsrModels(m) => println!("  ! {}", m.reason),
             RecorderEvent::Asr(e) => print_asr(e, &mut asr_stats),
             _ => {}
         }

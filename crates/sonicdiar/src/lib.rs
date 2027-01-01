@@ -30,6 +30,7 @@
 //! The same API is available from C (`sonicdiar.h`), Python and Node.js; every binding
 //! delivers the same events, as JSON objects (see [`Event`]).
 
+pub mod auto;
 pub mod config;
 pub mod engines;
 pub mod events;

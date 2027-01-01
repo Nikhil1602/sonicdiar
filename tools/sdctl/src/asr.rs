@@ -27,6 +27,16 @@ pub enum Cmd {
     TuneLm(TuneLmArgs),
     /// Transcribe WAV files with Whisper and print segments, words and timings.
     Transcribe(TranscribeArgs),
+    /// Show what SonicDiar finds on this PC and which models suit it.
+    Machine(MachineArgs),
+}
+
+#[derive(clap::Args)]
+pub struct MachineArgs {
+    /// Also time these Whisper models on the processor and on every graphics card, with the
+    /// short run that the automatic choice makes at the start of a session.
+    #[arg(long)]
+    time: Vec<PathBuf>,
 }
 
 #[derive(clap::Args)]
@@ -253,6 +263,11 @@ pub struct EvalArgs {
     /// With --clip-seconds: start this many seconds after the speech starts.
     #[arg(long, default_value_t = 0.0)]
     pub clip_offset: f32,
+    /// Cut each utterance into sentences with the voice detector and transcribe them one by
+    /// one, as a live session does; the joined text is scored. Also prints how long a
+    /// sentence takes.
+    #[arg(long)]
+    live: bool,
     /// Write every hypothesis to this TSV.
     #[arg(long)]
     out: Option<PathBuf>,
@@ -280,6 +295,9 @@ pub struct AsrArgs {
     pub gpu: bool,
     #[arg(long, default_value_t = 1)]
     pub gpu_device: i32,
+    /// Whisper model to change to if recognition falls behind the speech (on the same device).
+    #[arg(long)]
+    pub asr_lighter: Option<PathBuf>,
     /// CPU threads per engine.
     #[arg(long)]
     pub asr_threads: Option<usize>,
@@ -321,17 +339,32 @@ impl AsrArgs {
         if !self.enabled() {
             return Ok(None);
         }
-        let engines = Engines::load(
-            self.asr_model.as_deref(),
-            self.indic.as_deref(),
-            &self.indic_opts.options()?,
-            &sonicdiar::engines::WhisperOptions {
-                gpu: self.gpu,
-                gpu_device: self.gpu_device,
-                ..Default::default()
-            },
-            self.asr_threads,
-        )?;
+        let whisper = sonicdiar::engines::WhisperOptions {
+            gpu: self.gpu,
+            gpu_device: self.gpu_device,
+            ..Default::default()
+        };
+        let threads = self.asr_threads;
+        let indic = Indic::load(self.indic.as_deref(), &self.indic_opts.options()?, threads)?;
+        let engines =
+            indic.with_whisper(self.asr_model.as_deref().map(|m| (m, &whisper)), threads)?;
+        let lighter = self.asr_lighter.clone().map(|model| {
+            let load: sd_engine::Lighter = std::sync::Arc::new(move || {
+                let engines = indic
+                    .with_whisper(Some((&model, &whisper)), threads)
+                    .map_err(|e| e.to_string())?;
+                Ok(sd_engine::LighterEngines {
+                    router: engines.router,
+                    detector: Some(engines.detector),
+                    models: sd_engine::AsrModels {
+                        whisper: Some(model.display().to_string()),
+                        reason: format!("fell behind: changed to {}", model.display()),
+                        ..Default::default()
+                    },
+                })
+            });
+            load
+        });
         let mut stream = sd_asr::stream::StreamConfig::default();
         if let Some(v) = self.partial_interval_ms {
             stream.partial_interval_ms = v;
@@ -370,11 +403,12 @@ impl AsrArgs {
             } else {
                 None
             },
+            lighter,
         }))
     }
 }
 
-pub use sonicdiar::engines::Engines;
+pub use sonicdiar::engines::{Engines, Indic};
 
 impl IndicOpts {
     /// The engine options these flags describe. Reads the --custom-words file.
@@ -415,6 +449,7 @@ pub fn run(cmd: Cmd) -> CliResult {
         Cmd::LettersBuild(a) => letters_build(a),
         Cmd::TuneLm(a) => tune_lm(a),
         Cmd::Transcribe(a) => transcribe(a),
+        Cmd::Machine(a) => machine(a),
     }
 }
 
@@ -507,12 +542,7 @@ fn eval(a: EvalArgs) -> CliResult {
         other => return Err(format!("--mode must be fixed, auto or lid, not {other}").into()),
     };
     let t_load = Instant::now();
-    let Engines {
-        router,
-        detector,
-        supported,
-        stages,
-    } = Engines::load(
+    let engines = Engines::load(
         a.model.as_deref(),
         a.indic.as_deref(),
         &a.indic_opts.options()?,
@@ -531,6 +561,13 @@ fn eval(a: EvalArgs) -> CliResult {
     if a.model.is_some() {
         println!("whisper.cpp: {}", whisper_rs::print_system_info().trim());
     }
+    let Engines {
+        router,
+        detector,
+        supported,
+        stages,
+        ..
+    } = engines;
     println!(
         "engines loaded in {:.1} s; mode {}; languages {}",
         t_load.elapsed().as_secs_f64(),
@@ -577,6 +614,8 @@ fn eval(a: EvalArgs) -> CliResult {
         }
     );
     let (mut all_audio, mut all_time) = (0.0f64, 0.0f64);
+    // --live: (seconds of speech, seconds to transcribe) of every sentence.
+    let mut sentences: Vec<(f64, f64)> = Vec::new();
     for lang in langs {
         if !supported.contains(&lang) {
             println!(
@@ -617,14 +656,43 @@ fn eval(a: EvalArgs) -> CliResult {
                     stage_probs.push(d.detect(&pcm, &supported)?);
                 }
             }
-            let language = if auto {
+            let parts = if a.live {
+                live_sentences(&pcm)?
+            } else {
+                Vec::new()
+            };
+            let mut joined: Option<sd_asr::Transcript> = None;
+            for part in &parts {
+                let t = Instant::now();
+                let language = if auto {
+                    let probs = detector.detect(part, &supported)?;
+                    let top = probs.first().map_or(Language::English, |p| p.0);
+                    sd_asr::auto::same_speech_target(top, &sd_asr::auto::SAME_SPEECH, &supported)
+                } else {
+                    lang
+                };
+                let tr = router.transcribe(part, language)?;
+                sentences.push((part.len() as f64 / 16_000.0, t.elapsed().as_secs_f64()));
+                joined = Some(match joined {
+                    None => tr,
+                    Some(mut j) => {
+                        j.text = format!("{} {}", j.text, tr.text);
+                        j
+                    }
+                });
+            }
+            let language = if joined.is_some() {
+                lang
+            } else if auto {
                 let probs = detector.detect(&pcm, &supported)?;
                 let top = probs.first().map_or(Language::English, |p| p.0);
                 sd_asr::auto::same_speech_target(top, &sd_asr::auto::SAME_SPEECH, &supported)
             } else {
                 lang
             };
-            let tr = if lid_only {
+            let tr = if let Some(j) = joined {
+                j
+            } else if lid_only {
                 sd_asr::Transcript {
                     text: String::new(),
                     language,
@@ -636,7 +704,11 @@ fn eval(a: EvalArgs) -> CliResult {
                 router.transcribe(&pcm, language)?
             };
             time_s += t.elapsed().as_secs_f64();
-            audio_s += pcm.len() as f64 / 16_000.0;
+            audio_s += if a.live {
+                parts.iter().map(|p| p.len() as f64 / 16_000.0).sum()
+            } else {
+                pcm.len() as f64 / 16_000.0
+            };
             let e = if lang.scored_by_characters() {
                 char_errors(reference, &tr.text)
             } else {
@@ -707,7 +779,102 @@ fn eval(a: EvalArgs) -> CliResult {
         all_audio,
         all_time
     );
+    if !sentences.is_empty() {
+        let n = sentences.len();
+        let slow = sentences.iter().filter(|(s, t)| t > s).count();
+        let median = |f: fn(&(f64, f64)) -> f64| {
+            let mut v: Vec<f64> = sentences.iter().map(f).collect();
+            v.sort_by(f64::total_cmp);
+            (v[v.len() / 2], v[(v.len() - 1) * 95 / 100])
+        };
+        let (length, _) = median(|s| s.0);
+        let (time, time95) = median(|s| s.1);
+        println!(
+            "{n} sentences as a live session cuts them, {length:.1} s long (median): {time:.2} s to transcribe (median), {time95:.2} s (95th percentile); {slow} took longer than they last"
+        );
+    }
     Ok(ExitCode::SUCCESS)
+}
+
+fn machine(a: MachineArgs) -> CliResult {
+    let m = sonicdiar::auto::Machine::detect();
+    let gb = |bytes: u64| bytes as f64 / (1u64 << 30) as f64;
+    println!("processor threads   {}", m.threads);
+    println!(
+        "Whisper runs here   {}",
+        if m.whisper_runs {
+            "yes"
+        } else {
+            sd_asr::whisper::NEEDS_AVX2
+        }
+    );
+    if let Some(mem) = m.memory {
+        let available = mem
+            .available
+            .map_or("unknown".into(), |a| format!("{:.1} GB available", gb(a)));
+        println!("memory              {:.1} GB, {available}", gb(mem.total));
+    }
+    for c in &m.graphics_cards {
+        println!(
+            "graphics card {}     {}{}, {:.1} GB, {:.1} GB free",
+            c.index,
+            c.name,
+            if c.built_in { " (built in)" } else { "" },
+            gb(c.memory_total),
+            gb(c.memory_free)
+        );
+    }
+    if m.graphics_cards.is_empty() {
+        println!("graphics cards      none that this build can use");
+    }
+    println!("Whisper model       {}", m.recommended_whisper());
+    println!(
+        "IndicConformer      {}",
+        if m.wants_compact() {
+            "compact copy, if it has been made"
+        } else {
+            "published model"
+        }
+    );
+    let places = std::iter::once(None).chain(m.graphics_cards.iter().map(Some));
+    for card in places {
+        for model in &a.time {
+            let t = Instant::now();
+            let engines = Engines::load(
+                Some(model),
+                None,
+                &Default::default(),
+                &sonicdiar::engines::WhisperOptions {
+                    gpu: card.is_some(),
+                    gpu_device: card.map_or(0, |c| c.index),
+                    ..Default::default()
+                },
+                None,
+            )?;
+            let loaded = t.elapsed();
+            let Some(whisper) = &engines.whisper else {
+                continue;
+            };
+            let trial = whisper.trial()?;
+            println!(
+                "{} on {}: trial {} ms, {:.1} s with loading",
+                model.display(),
+                card.map_or("the processor", |c| &c.name),
+                trial.as_millis(),
+                (loaded + trial).as_secs_f64()
+            );
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// The sentences of `pcm` as a live session cuts them (Silero VAD, default settings).
+fn live_sentences(pcm: &[f32]) -> Result<Vec<Vec<f32>>, Box<dyn std::error::Error>> {
+    Ok(crate::diar::vad_regions(pcm)?
+        .iter()
+        .map(|&(a, b)| pcm[(a as usize).min(pcm.len())..(b as usize).min(pcm.len())].to_vec())
+        .filter(|p| !p.is_empty())
+        .collect())
 }
 
 /// Per language: strict WER (as `eval`), lenient WER, lenient CER, and lenient WER on the

@@ -198,6 +198,19 @@ pub enum Event {
     Warning {
         message: String,
     },
+    /// Which models transcribe this session. Sent once when it starts, and again if it fell
+    /// behind the speech and changed to a lighter model (`whisper_model: "auto"`).
+    Models {
+        /// Whisper's model file; `null`: no language of the session needs Whisper.
+        whisper: Option<String>,
+        /// The graphics card Whisper runs on; `null`: the processor.
+        graphics_card: Option<String>,
+        /// IndicConformer is loaded, and whether from its compact copy.
+        indic: bool,
+        indic_compact: bool,
+        /// Why, as a sentence for the user.
+        reason: String,
+    },
     /// Health numbers (when `health` is on), once a second.
     Health {
         elapsed: f64,
@@ -368,9 +381,20 @@ pub(crate) fn convert(e: RecorderEvent, levels: bool, with_health: bool) -> Opti
             ),
         },
         RecorderEvent::Warning { message } => Event::Warning { message },
+        RecorderEvent::AsrModels(m) => models(m),
         RecorderEvent::EchoCanceller { .. } => return None,
         RecorderEvent::Asr(a) => return asr(a),
     })
+}
+
+pub(crate) fn models(m: sd_engine::AsrModels) -> Event {
+    Event::Models {
+        whisper: m.whisper,
+        graphics_card: m.graphics_card,
+        indic: m.indic,
+        indic_compact: m.indic_compact,
+        reason: m.reason,
+    }
 }
 
 fn asr(a: AsrEvent) -> Option<Event> {

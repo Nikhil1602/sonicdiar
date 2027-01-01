@@ -57,8 +57,8 @@ with onnx 1.24.0 and onnxruntime 1.31.1 its SHA-256 begins `60348b00e6c96e94`.
 
 | Where | How | Default |
 |---|---|---|
-| SDK | `"transcription": { "indic_compact": true }` | off |
-| Demo page | "Use the smaller IndicConformer" (Setup), offered once the copy is there | off |
+| SDK | `"transcription": { "indic_compact": true }` | automatic |
+| Demo page | "Smaller IndicConformer" (Setup), offered once the copy is there | automatic |
 | `sdctl process`, `sdctl asr` | `--indic-compact` | off |
 
 * **A session that asks for the copy and does not find it does not start.** Loading the
@@ -68,8 +68,10 @@ with onnx 1.24.0 and onnxruntime 1.31.1 its SHA-256 begins `60348b00e6c96e94`.
   can leave it on for every session of a small machine.
 * **`sonicdiar::models::indic_compact_installed(models_dir)`** says whether the copy is
   there.
-* **It is off by default** because it has to be made first, and because it was measured on
-  one processor only (see "Not measured").
+* **Left open, it is used where it is needed:** when it has been made, and less than 4 GB of
+  memory is available or the processor runs at most 4 threads
+  ([automatic-settings.md](automatic-settings.md)). Elsewhere the published model is loaded,
+  because the copy was measured on one processor only (see "Not measured").
 
 ## Measurements
 
@@ -246,7 +248,7 @@ An eighth session was still being recorded and was left out.
   installed, 2.5 GB on disk, also when only the copy will be loaded. A folder with the five
   files alone needs `"indic": true`, and `sdctl models verify` reports it as incomplete.
   That was run with `sdctl`, not through an SDK session.
-* The setting is manual. The engine does not choose the copy by the machine's memory.
+* A session chooses between the two when it starts. It does not change to the copy later.
 
 ## How to repeat
 

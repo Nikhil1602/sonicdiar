@@ -12,8 +12,8 @@
 //! counted and reported.
 
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -93,6 +93,32 @@ pub struct AsrSetup {
     pub detector: Option<Arc<dyn sd_asr::LanguageDetector>>,
     /// Speaker diarization of finals ([`diarization`]); None leaves speakers unset.
     pub speakers: Option<sd_asr::runner::SpeakerFactory>,
+    /// Lighter engines to change to, once, when recognition falls behind the speech. None:
+    /// the application is only told.
+    pub lighter: Option<Lighter>,
+}
+
+/// Loads lighter engines. Runs on a thread of its own while the current ones go on.
+pub type Lighter = Arc<dyn Fn() -> Result<LighterEngines, String> + Send + Sync>;
+
+pub struct LighterEngines {
+    pub router: sd_asr::Router,
+    pub detector: Option<Arc<dyn sd_asr::LanguageDetector>>,
+    pub models: AsrModels,
+}
+
+/// What transcribes, for the application to show.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct AsrModels {
+    /// Whisper's model file; None: Whisper is not loaded.
+    pub whisper: Option<String>,
+    /// The graphics card Whisper runs on; None: the processor.
+    pub graphics_card: Option<String>,
+    pub indic: bool,
+    /// IndicConformer is loaded from its compact copy.
+    pub indic_compact: bool,
+    /// Why these were chosen or changed to, as a sentence for the user.
+    pub reason: String,
 }
 
 impl std::fmt::Debug for AsrSetup {
@@ -102,6 +128,7 @@ impl std::fmt::Debug for AsrSetup {
             .field("languages", &self.router.supported())
             .field("detector", &self.detector.is_some())
             .field("speakers", &self.speakers.is_some())
+            .field("lighter", &self.lighter.is_some())
             .finish()
     }
 }
@@ -210,13 +237,28 @@ pub mod diarization {
     }
 }
 
-/// Notices when recognition cannot keep up with the speech, and says so once: the text then
-/// appears later and later, and nothing else tells the application why.
+/// Notices when recognition cannot keep up with the speech: the text then appears later and
+/// later, and nothing else tells the application why. The first time, a session that has
+/// lighter engines changes to them; otherwise, and if those fall behind too, it says so, once.
 #[derive(Debug, Default)]
 struct Behind {
     /// Finals in a row whose text was ready this late or later.
     late: u32,
     warned: bool,
+    /// Lighter engines are there to change to.
+    can_lighten: bool,
+    /// They are being loaded: nothing to say until they have taken over.
+    loading: bool,
+    /// The delay when the engines were changed. What was queued by then stays late for a
+    /// while, so until the delay has gone only one well above this counts.
+    at_change_ms: Option<u64>,
+    last_ms: u64,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Verdict {
+    Lighten,
+    Warn(String),
 }
 
 impl Behind {
@@ -225,26 +267,64 @@ impl Behind {
     /// This many late sentences in a row, or one that is this late, is not a hiccup.
     const IN_A_ROW: u32 = 3;
     const FAR_BEHIND_MS: u64 = 20_000;
+    /// After a change of engines: this much later than at the change is no better than before.
+    const WORSE_MS: u64 = 10_000;
 
-    /// `latency_ms`: from the end of a sentence to its text. The warning, the first time
-    /// recognition is found to be behind.
-    fn note(&mut self, latency_ms: u64) -> Option<String> {
+    fn new(can_lighten: bool) -> Self {
+        Self {
+            can_lighten,
+            ..Default::default()
+        }
+    }
+
+    /// `latency_ms`: from the end of a sentence to its text. What to do about it, if anything.
+    fn note(&mut self, latency_ms: u64) -> Option<Verdict> {
+        self.last_ms = latency_ms;
         if latency_ms < Self::LATE_MS {
             self.late = 0;
+            self.at_change_ms = None; // caught up
             return None;
         }
         self.late += 1;
-        if self.warned || (self.late < Self::IN_A_ROW && latency_ms < Self::FAR_BEHIND_MS) {
+        let behind = match self.at_change_ms {
+            Some(then) => latency_ms > then + Self::WORSE_MS,
+            None => self.late >= Self::IN_A_ROW || latency_ms >= Self::FAR_BEHIND_MS,
+        };
+        if self.warned || self.loading || !behind {
             return None;
         }
+        if std::mem::take(&mut self.can_lighten) {
+            self.loading = true;
+            return Some(Verdict::Lighten);
+        }
+        Some(Verdict::Warn(self.warning()))
+    }
+
+    /// The lighter engines have taken over.
+    fn changed(&mut self) {
+        self.loading = false;
+        self.late = 0;
+        self.at_change_ms = Some(self.last_ms);
+    }
+
+    /// The lighter engines could not be loaded: the warning they were to spare.
+    fn not_changed(&mut self) -> String {
+        self.loading = false;
+        self.warning()
+    }
+
+    fn warning(&mut self) -> String {
         self.warned = true;
-        Some(format!(
+        format!(
             "Transcription is {} s behind the speech: on this machine recognition takes longer \
-             than the speech lasts. A large Whisper model needs a graphics card (a build with \
-             GPU support); on a processor alone, use Whisper small. Naming the session's \
-             languages also spares Whisper the sentences IndicConformer can take.",
-            latency_ms / 1000
-        ))
+             than the speech lasts. The recording is not affected, and what is left is \
+             transcribed when the session stops. The lightest Whisper model is \
+             \"whisper-small-q8\"; a large one needs a graphics card (a build with GPU support). \
+             If the lightest is in use already, closing other programs helps, and so does naming \
+             the session's languages: Whisper is then spared the sentences IndicConformer can \
+             take.",
+            self.last_ms / 1000
+        )
     }
 }
 
@@ -262,21 +342,74 @@ pub(crate) fn spawn_asr(
             if let Some(factory) = &setup.speakers {
                 runner = runner.with_speakers(factory());
             }
-            let mut behind = Behind::default();
+            let behind = Arc::new(Mutex::new(Behind::new(setup.lighter.is_some())));
+            let (lighter_tx, lighter_rx) = crossbeam_channel::bounded(1);
+            runner = runner.with_replacements(lighter_rx);
+            let mut loading = None;
             runner.run_with(inputs, |e| {
                 if let sd_asr::runner::AsrEvent::Timing {
                     partial: false,
                     latency_ms,
                     ..
                 } = &e
-                    && let Some(message) = behind.note(*latency_ms)
                 {
-                    let _ = events.send(RecorderEvent::Warning { message });
+                    let verdict = lock(&behind).note(*latency_ms);
+                    match (verdict, &setup.lighter) {
+                        (Some(Verdict::Lighten), Some(load)) => {
+                            loading = Some(load_lighter(
+                                load.clone(),
+                                behind.clone(),
+                                lighter_tx.clone(),
+                                events.clone(),
+                            ));
+                        }
+                        (Some(Verdict::Warn(message)), _) => {
+                            let _ = events.send(RecorderEvent::Warning { message });
+                        }
+                        _ => {}
+                    }
                 }
                 let _ = events.send(RecorderEvent::Asr(e));
             });
+            if let Some(thread) = loading {
+                let _ = thread.join();
+            }
         })
         .expect("spawn ASR thread")
+}
+
+fn lock(behind: &Mutex<Behind>) -> std::sync::MutexGuard<'_, Behind> {
+    behind.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Loads the lighter engines and hands them to the recognition thread, which changes to them
+/// before its next sentence.
+fn load_lighter(
+    load: Lighter,
+    behind: Arc<Mutex<Behind>>,
+    to: Sender<sd_asr::runner::Replacement>,
+    events: Sender<RecorderEvent>,
+) -> JoinHandle<()> {
+    std::thread::Builder::new()
+        .name("sd-asr-load".into())
+        .spawn(move || match load() {
+            Ok(engines) => {
+                let _ = to.send(sd_asr::runner::Replacement {
+                    router: engines.router,
+                    detector: engines.detector,
+                    taken: Box::new(move || {
+                        lock(&behind).changed();
+                        let _ = events.send(RecorderEvent::AsrModels(engines.models));
+                    }),
+                });
+            }
+            Err(e) => {
+                tracing::warn!("loading lighter engines: {e}");
+                let message = lock(&behind).not_changed();
+                let _ = events.send(RecorderEvent::Warning { message });
+            }
+        })
+        .expect("spawn ASR loading thread")
 }
 
 /// Reports free bytes on the journal's volume. Replaceable for tests.
@@ -412,6 +545,8 @@ pub enum RecorderEvent {
     },
     /// Speech recognition output: partial and final transcripts, skips, timing.
     Asr(sd_asr::runner::AsrEvent),
+    /// Recognition fell behind the speech and has changed to these lighter models.
+    AsrModels(AsrModels),
     /// A non-fatal problem (e.g. an optional component could not start).
     Warning {
         message: String,
@@ -1081,17 +1216,169 @@ fn journal_thread(
 mod tests {
     #[test]
     fn recognition_that_falls_behind_is_reported_once() {
+        let warning = |v: Option<Verdict>| match v {
+            Some(Verdict::Warn(w)) => w,
+            other => panic!("{other:?}"),
+        };
         let mut b = super::Behind::default();
         assert_eq!(b.note(600), None);
         assert_eq!(b.note(6_000), None, "one late sentence is a hiccup");
         assert_eq!(b.note(900), None);
         assert_eq!(b.note(6_000), None);
         assert_eq!(b.note(7_000), None);
-        let w = b.note(9_000).expect("three in a row");
+        let w = warning(b.note(9_000)); // three in a row
         assert!(w.contains("9 s behind"), "{w}");
         assert_eq!(b.note(30_000), None, "said once");
         let mut b = super::Behind::default();
-        assert!(b.note(25_000).is_some(), "far behind at once");
+        warning(b.note(25_000)); // far behind at once
+    }
+
+    #[test]
+    fn recognition_that_falls_behind_changes_to_lighter_engines_first() {
+        let mut b = super::Behind::new(true);
+        assert_eq!(b.note(25_000), Some(Verdict::Lighten));
+        assert_eq!(b.note(30_000), None, "the lighter engines are loading");
+        b.changed();
+        // What was queued stays late while the lighter engines catch up.
+        for late in [33_000, 28_000, 15_000, 6_000, 900] {
+            assert_eq!(b.note(late), None);
+        }
+        // Behind again, after it had caught up: nothing lighter is left.
+        assert_eq!(b.note(6_000), None);
+        assert_eq!(b.note(7_000), None);
+        assert!(matches!(b.note(8_000), Some(Verdict::Warn(_))));
+        assert_eq!(b.note(60_000), None, "said once");
+
+        // The lighter engines do not catch up either.
+        let mut b = super::Behind::new(true);
+        assert_eq!(b.note(20_000), Some(Verdict::Lighten));
+        b.changed();
+        assert_eq!(b.note(29_000), None);
+        assert!(matches!(b.note(31_000), Some(Verdict::Warn(_))));
+
+        // They cannot be loaded.
+        let mut b = super::Behind::new(true);
+        assert_eq!(b.note(20_000), Some(Verdict::Lighten));
+        assert!(b.not_changed().contains("20 s behind"));
+        assert_eq!(b.note(40_000), None, "said once");
+    }
+
+    /// Takes `first_ms` for the first sentence, 50 ms for each later one, and writes its name.
+    struct Takes {
+        first_ms: AtomicU64,
+        name: &'static str,
+    }
+    impl sd_asr::Recognizer for Takes {
+        fn name(&self) -> &str {
+            self.name
+        }
+        fn supports(&self, _: sd_asr::Language) -> bool {
+            true
+        }
+        fn transcribe(
+            &self,
+            _: &[f32],
+            language: sd_asr::Language,
+        ) -> sd_asr::Result<sd_asr::Transcript> {
+            std::thread::sleep(Duration::from_millis(
+                self.first_ms.swap(50, Ordering::Relaxed),
+            ));
+            Ok(sd_asr::Transcript {
+                text: self.name.into(),
+                language,
+                language_probs: vec![],
+                segments: vec![],
+                words: vec![],
+            })
+        }
+    }
+
+    #[test]
+    fn a_session_that_falls_behind_goes_on_with_the_lighter_engines() {
+        use sd_asr::runner::{AsrConfig, AsrEvent, AsrInput};
+        use sd_asr::stream::{Output, Source};
+        let engines = |first_ms: u64, name| {
+            sd_asr::Router::new(vec![Arc::new(Takes {
+                first_ms: first_ms.into(),
+                name,
+            })])
+        };
+        let models = AsrModels {
+            whisper: Some("light.bin".into()),
+            ..Default::default()
+        };
+        let chosen = models.clone();
+        let setup = AsrSetup {
+            config: AsrConfig {
+                language: sd_asr::LanguageChoice::Fixed(sd_asr::Language::English),
+                partials: false,
+                ..Default::default()
+            },
+            router: engines(5_100, "heavy"),
+            detector: None,
+            speakers: None,
+            lighter: Some(Arc::new(move || {
+                Ok(LighterEngines {
+                    router: engines(50, "light"),
+                    detector: None,
+                    models: chosen.clone(),
+                })
+            })),
+        };
+        // Eight sentences at once, the first of which takes 5.1 s: the first three are late.
+        let (input, inputs) = crossbeam_channel::unbounded();
+        let (events, seen) = crossbeam_channel::unbounded();
+        const RATE: u64 = 16_000;
+        input
+            .send(AsrInput::Audio {
+                source: Source::System,
+                first_sample: 0,
+                samples: vec![0.1; 20 * RATE as usize],
+            })
+            .unwrap();
+        for i in 0..8 {
+            let start = i * 2 * RATE;
+            input
+                .send(AsrInput::SpeechStart {
+                    source: Source::System,
+                    start,
+                })
+                .unwrap();
+            input
+                .send(AsrInput::SpeechEnd {
+                    source: Source::System,
+                    start,
+                    end: start + RATE,
+                    echo_unverified: false,
+                })
+                .unwrap();
+        }
+        drop(input);
+        spawn_asr(setup, inputs, events).join().unwrap();
+        let seen: Vec<RecorderEvent> = seen.try_iter().collect();
+        let texts: Vec<&str> = seen
+            .iter()
+            .filter_map(|e| match e {
+                RecorderEvent::Asr(AsrEvent::Transcript(Output::Final { text, .. })) => {
+                    Some(text.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts.len(), 8, "no sentence is lost: {seen:?}");
+        assert_eq!(texts[..3], ["heavy"; 3]);
+        assert_eq!(texts[6..], ["light"; 2]);
+        let changes = seen
+            .iter()
+            .filter(|e| matches!(e, RecorderEvent::AsrModels(m) if *m == models))
+            .count();
+        assert_eq!(changes, 1);
+        assert!(
+            !seen
+                .iter()
+                .any(|e| matches!(e, RecorderEvent::Warning { .. })),
+            "{seen:?}"
+        );
     }
 
     use super::*;

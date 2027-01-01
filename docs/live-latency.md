@@ -57,8 +57,8 @@ threads of a Core i5-12450HX:
 With Whisper large-v3-turbo on the processor in the same test, recognition did not keep up at
 all: its language guess and its decoding each take several times longer than a short sentence
 lasts. That is what docs/asr-speed.md found for whole clips. A session that mixes English with
-Indian languages needs the GPU build (`--features vulkan`, then "Run Whisper on the graphics
-card" on the test page, or `gpu: true`), or Whisper `small`.
+Indian languages needs a graphics card (a build with `--features vulkan`), or Whisper `small`.
+A session chooses between them by itself ([automatic-settings.md](automatic-settings.md)).
 
 Not measured: the GPU build after this change, and Windows itself (the test ran the Linux
 build of the same code on the same machine's processor).

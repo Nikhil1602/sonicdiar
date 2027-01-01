@@ -117,6 +117,16 @@ pub struct Engines {
     pub supported: Vec<Language>,
     /// The individual language detectors behind `detector`, by engine name.
     pub stages: Vec<(&'static str, Arc<dyn LanguageDetector>)>,
+    pub whisper: Option<Arc<WhisperEngine>>,
+}
+
+/// IndicConformer (or nothing), loaded once, around which the engines are put together with
+/// one Whisper after another: the automatic choice may try more than one, and a session that
+/// falls behind changes to a lighter one.
+#[derive(Clone)]
+pub struct Indic {
+    model: Option<Arc<IndicConformer>>,
+    auto_lean: f32,
 }
 
 impl Engines {
@@ -131,64 +141,48 @@ impl Engines {
         whisper_options: &WhisperOptions,
         threads: Option<usize>,
     ) -> Result<Self> {
-        let asr = |e: sd_asr::AsrError| Error::Engine(e.to_string());
+        Indic::load(indic, indic_options, threads)?
+            .with_whisper(whisper.map(|model| (model, whisper_options)), threads)
+    }
+}
+
+impl Indic {
+    /// Loads IndicConformer from its assets directory; `None`: the engines do without it.
+    pub fn load(
+        dir: Option<&Path>,
+        options: &IndicOptions,
+        threads: Option<usize>,
+    ) -> Result<Self> {
+        Ok(Self {
+            model: dir
+                .map(|dir| load_indic(dir, options, threads))
+                .transpose()?,
+            auto_lean: options.auto_lean,
+        })
+    }
+
+    /// The engines with this Whisper, or without one.
+    pub fn with_whisper(
+        &self,
+        whisper: Option<(&Path, &WhisperOptions)>,
+        threads: Option<usize>,
+    ) -> Result<Engines> {
+        let whisper = whisper
+            .map(|(model, options)| load_whisper(model, options, threads))
+            .transpose()?;
         let mut engines: Vec<Arc<dyn Recognizer>> = Vec::new();
         let mut detectors: Vec<Arc<dyn LanguageDetector>> = Vec::new();
         let mut indic_langs = Vec::new();
         let mut names = Vec::new();
-        if let Some(model) = whisper {
-            let mut cfg = WhisperConfig::new(model);
-            if let Some(t) = threads {
-                cfg.threads = t;
-            }
-            cfg.beam_size = whisper_options.beam;
-            cfg.use_gpu = whisper_options.gpu;
-            cfg.gpu_device = whisper_options.gpu_device;
-            cfg.ctx_margin = whisper_options.ctx_margin;
-            cfg.detect_ctx = whisper_options.detect_ctx;
-            let w = Arc::new(WhisperEngine::new(cfg).map_err(asr)?);
+        if let Some(w) = &whisper {
             engines.push(w.clone());
-            detectors.push(w);
+            detectors.push(w.clone());
             names.push("whisper");
         }
-        if let Some(dir) = indic {
-            let mut cfg = IndicConfig::new(dir);
-            if let Some(t) = threads {
-                cfg.threads = t;
-            }
-            if indic_options.compact {
-                cfg.encoder = sd_asr::indic::Encoder::Compact;
-            }
-            cfg.decoding = indic_options.decoding;
-            if !indic_options.numbers_as_digits {
-                cfg.itn = None;
-            }
-            cfg.english_words = indic_options.english_as_english;
-            cfg.custom_words = indic_options.custom_words.clone();
-            let beam = |measured: BeamConfig| BeamConfig {
-                beam: indic_options.lm_beam,
-                alpha: indic_options.lm_alpha.unwrap_or(measured.alpha),
-                beta: indic_options.lm_beta.unwrap_or(measured.beta),
-                unk_penalty: indic_options.lm_unk.unwrap_or(measured.unk_penalty),
-                letters: indic_options.lm_letters.unwrap_or(measured.letters),
-                letter_bonus: indic_options
-                    .lm_letter_bonus
-                    .unwrap_or(measured.letter_bonus),
-                custom_bonus: indic_options.custom_bonus.unwrap_or(measured.custom_bonus),
-                ..measured
-            };
-            cfg.lm = indic_options.lm.as_ref().map(|dir| IndicLm {
-                dir: dir.clone(),
-                beam: beam(BeamConfig::default()),
-                words_only: BeamConfig {
-                    letters: 0.0,
-                    ..beam(BeamConfig::words_only())
-                },
-            });
-            let m = Arc::new(IndicConformer::new(cfg).map_err(asr)?);
+        if let Some(m) = &self.model {
             indic_langs = m.languages();
             engines.push(m.clone());
-            detectors.push(m);
+            detectors.push(m.clone());
             names.push("indicconformer");
         }
         let mut router = Router::new(engines);
@@ -199,7 +193,7 @@ impl Engines {
             [one] => one.clone(),
             [first, second] => Arc::new(
                 CascadeDetector::new(first.clone(), second.clone(), indic_langs)
-                    .lean(indic_options.auto_lean),
+                    .lean(self.auto_lean),
             ),
             _ => {
                 return Err(Error::Config(
@@ -210,11 +204,72 @@ impl Engines {
         };
         let supported = router.supported();
         let stages = names.into_iter().zip(detectors).collect();
-        Ok(Self {
+        Ok(Engines {
             router,
             detector,
             supported,
             stages,
+            whisper,
         })
     }
+}
+
+fn asr(e: sd_asr::AsrError) -> Error {
+    Error::Engine(e.to_string())
+}
+
+fn load_whisper(
+    model: &Path,
+    options: &WhisperOptions,
+    threads: Option<usize>,
+) -> Result<Arc<WhisperEngine>> {
+    let mut cfg = WhisperConfig::new(model);
+    if let Some(t) = threads {
+        cfg.threads = t;
+    }
+    cfg.beam_size = options.beam;
+    cfg.use_gpu = options.gpu;
+    cfg.gpu_device = options.gpu_device;
+    cfg.ctx_margin = options.ctx_margin;
+    cfg.detect_ctx = options.detect_ctx;
+    Ok(Arc::new(WhisperEngine::new(cfg).map_err(asr)?))
+}
+
+fn load_indic(
+    dir: &Path,
+    options: &IndicOptions,
+    threads: Option<usize>,
+) -> Result<Arc<IndicConformer>> {
+    let mut cfg = IndicConfig::new(dir);
+    if let Some(t) = threads {
+        cfg.threads = t;
+    }
+    if options.compact {
+        cfg.encoder = sd_asr::indic::Encoder::Compact;
+    }
+    cfg.decoding = options.decoding;
+    if !options.numbers_as_digits {
+        cfg.itn = None;
+    }
+    cfg.english_words = options.english_as_english;
+    cfg.custom_words = options.custom_words.clone();
+    let beam = |measured: BeamConfig| BeamConfig {
+        beam: options.lm_beam,
+        alpha: options.lm_alpha.unwrap_or(measured.alpha),
+        beta: options.lm_beta.unwrap_or(measured.beta),
+        unk_penalty: options.lm_unk.unwrap_or(measured.unk_penalty),
+        letters: options.lm_letters.unwrap_or(measured.letters),
+        letter_bonus: options.lm_letter_bonus.unwrap_or(measured.letter_bonus),
+        custom_bonus: options.custom_bonus.unwrap_or(measured.custom_bonus),
+        ..measured
+    };
+    cfg.lm = options.lm.as_ref().map(|dir| IndicLm {
+        dir: dir.clone(),
+        beam: beam(BeamConfig::default()),
+        words_only: BeamConfig {
+            letters: 0.0,
+            ..beam(BeamConfig::words_only())
+        },
+    });
+    Ok(Arc::new(IndicConformer::new(cfg).map_err(asr)?))
 }

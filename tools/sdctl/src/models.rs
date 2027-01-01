@@ -20,7 +20,8 @@ pub enum Cmd {
         /// "all".
         #[arg(long, default_value = "core")]
         group: String,
-        /// Only this model id (overrides --group).
+        /// Only this model id (overrides --group). "auto": the Whisper model that suits this
+        /// PC, which depends on its graphics card.
         #[arg(long)]
         only: Option<String>,
     },
@@ -75,12 +76,17 @@ pub fn run(cmd: Cmd) -> CliResult {
         Cmd::List { dir } => {
             for m in models::list(&dir) {
                 println!(
-                    "  {} {:<28} {:<8} {:>8.1} MB  {}",
+                    "  {} {:<28} {:<8} {:>8.1} MB  {}{}",
                     if m.present { "ok     " } else { "-      " },
                     m.id,
                     m.group,
                     m.size as f64 / 1e6,
-                    m.license
+                    m.license,
+                    if m.recommended {
+                        "  (suits this PC)"
+                    } else {
+                        ""
+                    }
                 );
             }
             Ok(ExitCode::SUCCESS)

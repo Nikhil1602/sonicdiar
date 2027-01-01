@@ -455,11 +455,19 @@ pre.cfg { margin: 8px 0; max-height: 280px; overflow: auto; font-size: 12px; bac
         <div class="field">
           <label for="model">Speech model</label>
           <select id="model"></select>
-          <p class="hint">On the processor, Whisper small keeps up live; the large models fall behind (see docs/asr-speed.md).</p>
+          <p class="hint" id="model-note"></p>
         </div>
-        <label class="check"><input type="checkbox" id="gpu" checked><span>Run Whisper on the graphics card<small id="gpu-note"></small></span></label>
+        <div class="field">
+          <label for="gpu">Whisper on the graphics card</label>
+          <select id="gpu"><option value="auto">Automatic</option><option value="on">On</option><option value="off">Off</option></select>
+          <p class="hint" id="gpu-note"></p>
+        </div>
         <label class="check"><input type="checkbox" id="indic"><span>Use IndicConformer for Indian languages<small id="indic-note"></small></span></label>
-        <label class="check"><input type="checkbox" id="compact"><span>Use the smaller IndicConformer<small id="compact-note"></small></span></label>
+        <div class="field">
+          <label for="compact">Smaller IndicConformer</label>
+          <select id="compact"><option value="auto">Automatic</option><option value="on">On</option><option value="off">Off</option></select>
+          <p class="hint" id="compact-note"></p>
+        </div>
         <label class="check"><input type="checkbox" id="english" checked><span>Write English words in English letters<small id="english-note"></small></span></label>
         <label class="check"><input type="checkbox" id="partials" checked><span>Show words while someone is speaking<small>Live partial text, replaced by the final text.</small></span></label>
         <div class="field">
@@ -599,6 +607,7 @@ const store = {
 };
 
 // ---------------------------------------------------------------- state
+let used = null;          // the last "models" event: what transcribes this session
 let info = null, phase = "idle", session = null, next = 0, modelsRev = null;
 let utts = new Map();     // "mic:12" -> utterance
 let marks = [];           // pause / resume / stop dividers
@@ -618,7 +627,7 @@ const SOURCE_ICON = { mic: "mic", system: "speaker" };
 
 function resetSession() {
   labelling = transcribing() && $("diar").checked;
-  utts = new Map(); marks = []; summary = null; allEvents = []; logLines = []; colorOf.clear(); focusKey = null;
+  utts = new Map(); marks = []; summary = null; used = null; allEvents = []; logLines = []; colorOf.clear(); focusKey = null;
   for (const s of Object.keys(lanes)) { lanes[s].hist = []; lanes[s].level = null; }
   renderLog();
 }
@@ -727,8 +736,22 @@ function have(id) { return !!info && info.models.some((m) => m.id === id && m.pr
 function haveGroup(g) { return !!info && info.models.some((m) => m.group === g && m.present); }
 function coreReady() { return have("silero-vad-16k") && haveGroup("runtime"); }
 
+/// The Whisper model that suits this PC, and the name to show for a model file.
+function suited() { return info.models.find((m) => m.recommended); }
+function modelName(file) {
+  const m = info.models.find((m) => m.file === file);
+  return m ? m.id.replace(/^whisper-/, "Whisper ") : file;
+}
+
 function fillSettings() {
   const saved = store.get("sonicdiar-ui-settings", {});
+  // Until January 2027 the page had no automatic choice and saved its defaults like choices of
+  // the user: these three start over as automatic, once.
+  if (!store.get("sonicdiar-ui-automatic", false)) {
+    for (const id of ["model", "gpu", "compact"]) delete saved[id];
+    store.set("sonicdiar-ui-settings", saved);
+    store.set("sonicdiar-ui-automatic", true);
+  }
   // A value the page was forced into (a model that is not downloaded yet) is never saved, so the
   // built-in default comes back once the model arrives.
   const keep = (id) => saved[id] ?? ($(id).type === "checkbox" ? $(id).defaultChecked : $(id).value);
@@ -736,16 +759,17 @@ function fillSettings() {
   // Speech models: the Whisper files, downloaded or not.
   const model = $("model");
   const want = keep("model");
-  model.replaceChildren(el("option", { value: "" }, "Off (record only)"));
   const asr = info.models.filter((m) => m.group === "asr");
+  model.replaceChildren(
+    el("option", { value: "auto", disabled: !asr.some((m) => m.present) }, "Automatic (suits this PC)"),
+    el("option", { value: "" }, "Off (record only)"));
   for (const m of asr) {
     model.append(el("option", { value: m.file, disabled: !m.present },
       `${m.id.replace(/^whisper-/, "Whisper ")} · ${megabytes(m.size)}${m.present ? "" : " (not downloaded)"}`));
   }
-  const def = info.transcription_defaults.whisper_model;
   const present = (f) => asr.some((m) => m.file === f && m.present);
   model.value = present(want) || want === "" && saved.model !== undefined ? want
-    : present(def) ? def : (asr.find((m) => m.present) || { file: "" }).file;
+    : asr.some((m) => m.present) ? "auto" : "";
 
   // On whenever it is installed, unless it was switched off here: Whisper makes several times
   // more errors on Indian languages, so the unticked box must be a choice, never a default.
@@ -772,10 +796,11 @@ function fillSettings() {
   $("aec").value = keep("aec") || "auto";
   $("threads").value = keep("threads") || "";
   $("agc").checked = !!keep("agc");
-  $("gpu").checked = !!info.gpu_build && !!keep("gpu");
+  const choice = (id, can) => can && ["on", "off"].includes(saved[id]) ? saved[id] : can ? "auto" : "off";
+  $("gpu").value = choice("gpu", info.gpu_build);
   $("gpu-device").value = ["0", "1", "2", "3"].includes(keep("gpu-device")) ? keep("gpu-device") : "0";
   $("mixed").value = keep("mixed") === "native" ? "native" : "auto";
-  $("compact").checked = !!info.indic_compact && !!keep("compact");
+  $("compact").value = choice("compact", info.indic_compact);
   $("english").checked = !!keep("english");
   $("words").value = keep("words") || "";
   fillLanguages(keep("lang") || "auto");
@@ -854,28 +879,47 @@ function renderMixed() {
     : "Each sentence is written in the language it is in. If Hindi or Gujarati sentences with English words still come out in English, choose “Keep the words as spoken”.";
 }
 
-/// Whether Whisper is asked to run on the graphics card.
-function onGpu() { return !!info && !!info.gpu_build && $("model").value !== "" && $("gpu").checked; }
+function renderModelNote() {
+  if (!info) return;
+  const best = suited(), v = $("model").value;
+  const get = best && !best.present ? ` ${modelName(best.file)} (${megabytes(best.size)}) suits this PC best: download it under Models.` : "";
+  $("model-note").textContent = v === "auto"
+      ? (used && used.whisper ? `In use: ${used.reason}` : "Picked when a session starts, and changed to a lighter one if the text falls behind.") + get
+    : v === "" ? "Whisper is off."
+    : best && v === best.file ? "The model that suits this PC."
+    : `On this PC, ${best ? modelName(best.file) : "Automatic"} is the one that keeps up best.`;
+}
+
+/// `gpu`: null lets SonicDiar decide.
+function gpuSetting() {
+  if (!info || !info.gpu_build || $("model").value === "") return null;
+  return { on: true, off: false }[$("gpu").value] ?? null;
+}
 
 function renderGpuNote() {
   if (!info) return;
   $("gpu-note").textContent = !info.gpu_build
     ? "This build cannot use it. Start the page from a build with GPU support: add --features vulkan to the cargo command (needs the Vulkan SDK)."
     : $("model").value === "" ? "Only Whisper can use it, and Whisper is off."
-    : onGpu() ? `On, card ${$("gpu-device").value}. If Task Manager shows the other card working, change “Graphics card” under Advanced. IndicConformer stays on the processor, where it is fast.`
-    : "Off: Whisper runs on the processor.";
+    : gpuSetting() === true ? `On, card ${$("gpu-device").value}. If Task Manager shows the other card working, change “Graphics card” under Advanced. IndicConformer stays on the processor, where it is fast.`
+    : gpuSetting() === false ? "Off: Whisper runs on the processor."
+    : "Used if this PC has one that is fast enough.";
 }
 
-/// Whether IndicConformer is loaded with the compact copy of its encoder (8-bit weights).
-function compactIndic() { return $("indic").checked && !!info && !!info.indic_compact && $("compact").checked; }
+/// `indic_compact`: null lets SonicDiar decide.
+function compactSetting() {
+  if (!info || !info.indic_compact || !$("indic").checked) return null;
+  return { on: true, off: false }[$("compact").value] ?? null;
+}
 
 function renderCompactNote() {
   if (!info) return;
   $("compact-note").textContent = !info.indic_compact
     ? "Not made yet: run tools/models/quantize_indicconformer.py once (see the README)."
     : !$("indic").checked ? "Needs IndicConformer."
-    : $("compact").checked ? "About 0.9 GB of memory in place of 2.6 GB, and faster. The error rate is about the same."
-    : "Off: IndicConformer takes about 2.6 GB of memory.";
+    : compactSetting() === true ? "About 0.9 GB of memory in place of 2.6 GB, and faster. The error rate is about the same."
+    : compactSetting() === false ? "Off: IndicConformer takes about 2.6 GB of memory."
+    : "Used when less than 4 GB of memory is free or the processor has few cores.";
 }
 
 /// Whether the English words of a sentence in an Indian language are written in English letters.
@@ -927,12 +971,12 @@ function buildConfig() {
       mixed_speech: keepAsSpoken() ? "native" : "auto",
       whisper_model: model || null,
       indic,
-      indic_compact: compactIndic(),
+      indic_compact: compactSetting(),
       english_as_english: englishWords(),
       custom_words: customWords(),
       partials: $("partials").checked,
-      gpu: onGpu(),
-      gpu_device: onGpu() ? parseInt($("gpu-device").value, 10) || 0 : 0,
+      gpu: gpuSetting(),
+      gpu_device: gpuSetting() === true ? parseInt($("gpu-device").value, 10) || 0 : 0,
       threads: threads > 0 ? threads : null,
     } : null,
     diarization: transcribing() && $("diar").checked ? { overlap: $("overlap").checked } : null,
@@ -995,6 +1039,7 @@ function applyPhase() {
   renderEnglishNote();
   renderWordsNote();
   renderGpuNote();
+  renderModelNote();
   $("settings-hint").textContent = phase === "idle"
     ? "Devices can also be switched while recording."
     : "Recording: only the devices can be changed now.";
@@ -1009,7 +1054,7 @@ function baseDisabled(id) {
   if (id === "lang" || id === "partials" || id === "threads") return !transcribing();
   if (id === "mixed" || id === "english" || id === "words") return !transcribing() || !$("indic").checked;
   if (id === "gpu") return !info.gpu_build || $("model").value === "";
-  if (id === "gpu-device") return !onGpu();
+  if (id === "gpu-device") return gpuSetting() !== true;
   return false;
 }
 
@@ -1072,6 +1117,11 @@ function onEvent(ev) {
     case "no_device": log(`${SOURCE[ev.source]}: no device; waiting for one`, "w"); break;
     case "capture_problem": log(`${SOURCE[ev.source]}: ${ev.message}`, "w"); break;
     case "speech": log(`${SOURCE[ev.source]}: speech ${clock(ev.start)}–${clock(ev.end)} (${(ev.end - ev.start).toFixed(1)} s)`); break;
+    case "models":
+      used = { ...ev, reason: ev.reason.replace(/ggml-[\w.-]+\.bin/g, modelName) };
+      log(`models: ${used.reason}${ev.indic ? ` IndicConformer: ${ev.indic_compact ? "the compact copy" : "the published model"}.` : ""}`);
+      renderModelNote();
+      break;
     case "warning": log(ev.message, "w"); banner("warn", ev.message, "warn-" + ev.message.slice(0, 40)); break;
     case "audio_dropped": log(`${SOURCE[ev.source]}: ${ev.frames} frames dropped`, "e"); break;
     default: log(`${ev.type}: ${JSON.stringify(ev)}`);
@@ -1237,7 +1287,8 @@ function welcome() {
   const want = [];
   if (!have("silero-vad-16k")) want.push("silero-vad-16k");
   else if (runtime && !runtime.present) want.push(runtime.id);
-  if (!speechOk && find("whisper-small")) want.push("whisper-small");
+  const best = suited();
+  if (!speechOk && best) want.push(best.id);
   for (const id of ["wespeaker-resnet34-lm", "pyannote-segmentation-3.0"]) if (find(id) && !have(id)) want.push(id);
   const bytes = want.reduce((n, id) => n + (find(id)?.size || 0), 0)
     + (want.includes("silero-vad-16k") && runtime && !runtime.present ? runtime.size : 0);
@@ -1252,8 +1303,8 @@ function welcome() {
 
   const chosen = asr.find((m) => m.file === $("model").value);
   const speechSub = speechOk
-    ? (chosen ? `${chosen.id.replace(/^whisper-/, "Whisper ")} is selected.` : $("indic").checked ? "IndicConformer is selected." : "Downloaded. Pick it under Setup to get a transcript.")
-    : `Whisper small, ${megabytes(find("whisper-small")?.size || 0)}. A good choice without a GPU.`;
+    ? ($("model").value === "auto" ? "The one that suits this PC is picked when you start." : chosen ? `${chosen.id.replace(/^whisper-/, "Whisper ")} is selected.` : $("indic").checked ? "IndicConformer is selected." : "Downloaded. Pick it under Setup to get a transcript.")
+    : best ? `${modelName(best.file)}, ${megabytes(best.size)}: the one that suits this PC.` : "";
   const working = !!downloading || queue.length > 0;
 
   return el("div", { class: "welcome" },
@@ -1428,7 +1479,7 @@ function renderModels() {
   $("models-note").textContent = downloading ? "downloading…" : missing ? `${missing} not downloaded` : "all present";
   const label = { core: "core", runtime: "runtime", asr: "speech", diar: "speakers", indic: "Indian languages" };
   box.replaceChildren(...info.models.map((m) => el("div", { class: "item" },
-    el("div", {}, m.id, el("div", { class: "meta" }, `${label[m.group] || m.group} · ${megabytes(m.size)} · ${m.license}`)),
+    el("div", {}, m.id, el("div", { class: "meta" }, `${label[m.group] || m.group} · ${megabytes(m.size)} · ${m.license}${m.recommended ? " · suits this PC" : ""}`)),
     m.present ? el("span", { class: "state ok" }, icon("check"), "Ready")
       : downloading === m.id ? el("span", { class: "state busy" }, "Downloading…")
       : queue.includes(m.id) ? el("span", { class: "state" }, "Waiting")

@@ -86,9 +86,21 @@ Compute time divided by audio time. A value below 1 keeps up with live speech.
 | IndicConformer-600M | CPU, 8 threads | 0.07 | Yes |
 | IndicConformer-600M, compact copy | CPU, 8 threads | 0.05 | Yes |
 | Whisper small | CPU, 12 threads | 0.35 | Yes |
-| Whisper large-v3-turbo q5 | CPU, 12 threads | 2.2–3.1 | No. Use a GPU build, or Whisper small |
+| Whisper large-v3-turbo q5 | CPU, 12 threads | 2.2–3.1 | No. A session picks Whisper small instead |
 
-Sources: [M2](docs/m2-report.md), [M3](docs/m3-report.md), [M4](docs/m4-report.md), [Whisper on a CPU](docs/asr-speed.md) and [the compact model](docs/compact-model.md).
+These are whole clips. In a live session the speech comes in sentences of a few seconds, which cost Whisper more for each second:
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/which-model-dark.png">
+    <img src="docs/images/which-model-light.png" width="880" alt="Seconds of computing for one second of speech, in sentences as a live session cuts them. On a graphics card (RTX 2050): Whisper small (8-bit) 0.06, large-v3-turbo 0.27. On the processor: small (8-bit) 0.39 with 8 threads, 0.44 with 4 and 0.78 with 2; large-v3-turbo 4.39. Below 1 it keeps up with the speech">
+  </picture>
+</p>
+
+- **A session picks the model for the PC.** With a graphics card that is fast enough, and a build that can use it, that is large-v3-turbo; otherwise it is `small`. If the text falls behind during a session, it changes to a lighter model.
+- **No graphics card is needed.** What it costs to go without is accuracy in English, Spanish, French and Chinese: on these clips, 9.4% of the English words were wrong with `small` and 4.9% with large-v3-turbo on the card. The Indian languages are not affected, because IndicConformer runs on the processor.
+
+Sources: [M2](docs/m2-report.md), [M3](docs/m3-report.md), [M4](docs/m4-report.md), [Whisper on a CPU](docs/asr-speed.md), [the compact model](docs/compact-model.md) and [settings that suit the PC](docs/automatic-settings.md).
 
 ### Accuracy by language
 
@@ -168,7 +180,7 @@ Details are in the [M3 report](docs/m3-report.md), the [error-rate report](docs/
 - **It takes about a third of the memory.** 0.9 GB where the published model takes 2.6 GB, with the language models of one language loaded. It also loads in 3 s, not 7 s.
 - **It computes 1.4 times as fast** on the test laptop's 8 threads.
 - **The error rate is the same within what the test can show.** The mean word error on the test set is 15.4% with either. On the dev set it is 14.50% with the copy and 14.35% with the published model, a difference inside what 100 clips per language can show.
-- **It is off by default.** Set `indic_compact: true` once the copy is made. Other processors were not measured.
+- **A session uses it by itself where it is needed,** once the copy is made: with less than 4 GB of memory available, or on a processor with at most 4 threads. `indic_compact` settles it either way. Other processors were not measured.
 
 Details are in [A smaller IndicConformer](docs/compact-model.md).
 
@@ -212,9 +224,9 @@ Download a release from the [Releases page](https://github.com/Nikhil1602/sonicd
 import sonicdiar as sd
 
 sd.fetch_models("models", "core")                 # once: voice detection (~50 MB)
-sd.fetch_models("models", only="whisper-small")   # for transcription (~490 MB)
+sd.fetch_models("models", only="auto")            # the Whisper model for this PC (260-570 MB)
 
-config = {"transcription": {"whisper_model": "ggml-small.bin"}}
+config = {"transcription": {}}
 with sd.Session(config) as session:
     for event in session.events(seconds=60):
         if event["type"] == "final":
@@ -228,7 +240,7 @@ print(session.summary)
 ```js
 const sd = require('sonicdiar');
 await sd.fetchModels('models', 'core');
-const session = new sd.Session({ transcription: { whisper_model: 'ggml-small.bin' } });
+const session = new sd.Session({ transcription: {} });
 for await (const e of session.events({ seconds: 60 })) if (e.type === 'final') console.log(e.text);
 ```
 
@@ -254,7 +266,7 @@ let summary = session.stop()?;
 #include "sonicdiar.h"
 sd_models_fetch("models", "core", NULL, NULL, NULL);
 sd_session *s;
-if (sd_session_start("{\"transcription\": {\"whisper_model\": \"ggml-small.bin\"}}", &s) != SD_OK) {
+if (sd_session_start("{\"transcription\": {}}", &s) != SD_OK) {
     char *e = sd_last_error(); fprintf(stderr, "%s\n", e); sd_string_free(e); return 1;
 }
 char *ev;
@@ -270,7 +282,7 @@ sd_session_free(s);
 
 </details>
 
-**Which model to pick.** Without a GPU, use Whisper `small`: it runs at 0.35× real time on a laptop CPU. The default, large-v3-turbo, needs a GPU build to keep up.
+**Which model is used.** A session picks the best installed Whisper model that keeps up on the PC: large-v3-turbo on a graphics card that is fast enough, `small` on a processor. A `models` event says which one and why. Set `whisper_model` to use a certain one. See [Settings that suit the PC](docs/automatic-settings.md).
 
 **Trying it without writing code.** `sonicdiar-ui` opens the test page shown above, with start, pause, resume and stop, the settings and the live transcript. See [Trying the SDK in the browser](#trying-the-sdk-in-the-browser).
 
@@ -341,7 +353,7 @@ docs/               architecture proposal, roadmap, milestone reports
 - **English words inside Indian-language speech can be written in English.** With `english_as_english: true`, "बेसिकली ये एक ऐसी चीज है" becomes "basically ये एक ऐसी चीज है", in all 11 Indian languages. A word that could be either stays as it is, and an ending written onto the word stays in its own letters ("ಬ್ಯಾಂಕಿಗೆ" becomes "bankಗೆ"). A word that reads as an English name ("टेक्सास", "गॉर्डन") is left as it is; a name the English dictionary does not list can still come out as an English word that sounds like it. Without the setting, English words are written in the language's script.
 - **Names and terms can be listed for a session.** With `custom_words: ["નિખિલ", "क्वांटम"]`, IndicConformer writes the listed words more often, also with an ending ("રામ" covers "રામને"). Each word is listed in the script of the language it is spoken in. Whisper's languages are not affected.
 - **Spoken numbers become digits** in all 11 Indian languages.
-- **IndicConformer can run in a third of the memory.** With `indic_compact: true` it loads its compact copy, which has to be made once on the machine ([Models](#models)).
+- **IndicConformer can run in a third of the memory,** from its compact copy, which has to be made once on the machine ([Models](#models)). PCs with little memory then use it by themselves.
 
 ## Build from source
 
@@ -378,11 +390,13 @@ Core (VAD and ONNX Runtime):
 cargo run --release -p sdctl -- models fetch
 ```
 
-Whisper turbo (English, Chinese, Spanish, French):
+Whisper (English, Chinese, Spanish, French), the model that suits this PC:
 
 ```bash
-cargo run --release -p sdctl -- models fetch --only whisper-large-v3-turbo-q5
+cargo run --release -p sdctl -- models fetch --only auto
 ```
+
+That is `whisper-small-q8` (264 MB), or `whisper-large-v3-turbo-q5` (574 MB) in a build with GPU support on a PC with a separate graphics card. `sdctl asr machine` shows what was found.
 
 IndicConformer (2.5 GB) is gated on Hugging Face:
 1. Accept its terms at https://huggingface.co/ai4bharat/indic-conformer-600m-multilingual.
@@ -419,7 +433,7 @@ pip install onnx onnxruntime
 python tools/models/quantize_indicconformer.py
 ```
 
-This writes `models/indicconformer/assets/encoder.int8.onnx` (654 MB), which the engine loads with `indic_compact: true` ([A smaller IndicConformer](docs/compact-model.md)).
+This writes `models/indicconformer/assets/encoder.int8.onnx` (654 MB), which the engine loads on PCs with little memory or few cores, or always with `indic_compact: true` ([A smaller IndicConformer](docs/compact-model.md)).
 
 Speaker diarization models (WeSpeaker ResNet34-LM, pyannote segmentation-3.0):
 
@@ -440,8 +454,8 @@ cargo run --release -p sonicdiar-ui -- --models models
 ```
 
 The page opens at `http://127.0.0.1:8765/`. It has Start, Pause, Resume and Stop, a language
-setting (Auto by default) and the live transcript labelled by speaker. On a CPU without a GPU,
-pick Whisper `small` ([docs/asr-speed.md](docs/asr-speed.md)). More in
+setting (Auto by default) and the live transcript labelled by speaker. The models are
+picked for the PC, and the page says which and why. More in
 [docs/sdk.md §9](docs/sdk.md#9-the-test-page-sonicdiar-ui).
 
 ### Recording and transcription (Windows)
@@ -551,8 +565,8 @@ SonicDiar is at version 0.1.0. Each milestone ended with a report giving the mea
 
 - **Linux and macOS capture** are validated in CI with virtual devices. A run on real hardware is still open for both.
 - **GPU acceleration** is a build option through Vulkan. The release builds run Whisper on the CPU, and no Metal option is exposed for macOS yet.
-- **Model choice is manual.** The default Whisper model is 2–3 times slower than real time on a laptop CPU, so CPU-only machines should use Whisper `small`.
-- **IndicConformer uses about 2.6 GB of memory**, with the word and letter models of one language loaded. Its compact copy (`indic_compact`) uses 0.9 GB and has to be made on the machine first; it was measured on one processor.
+- **No low-end PC has been tested.** With the test laptop held to 2 threads, Whisper `small` takes 0.78 s for a second of speech, which leaves little room: on an old two-core PC, English, Spanish, French and Chinese will probably fall behind the speech. The recording is not affected, and the rest is transcribed after the session stops. Release builds of Whisper also need a processor with AVX2.
+- **IndicConformer uses about 2.6 GB of memory**, with the word and letter models of one language loaded. Its compact copy uses 0.9 GB and has to be made first, which takes about 5 GB of free memory; it was measured on one processor.
 - **Very short sentences can land in the wrong language.** Under about 1.5 s, more than one sentence in four does when all 15 languages are allowed.
 - **The 4-hour run covered capture and processing.** An 8-hour run with transcription and speaker labels is still planned.
 - **Speaker labels were scored on four English AMI meetings** (92 minutes), and the rules for live labels were chosen on them. Someone who says only a few seconds in a whole session can end up without a label or under somebody else's. The microphone and the system audio have separate speakers, and nobody is recognised from an earlier session.
@@ -568,6 +582,7 @@ The plan from M2.5 on, including the cross-platform backend contract and the tes
 | [Roadmap](docs/roadmap.md) | Scope, the capture backend contract, milestones, test strategy |
 | [Architecture proposal](docs/architecture-proposal.md) | The original design and component choices |
 | [Whisper on a CPU](docs/asr-speed.md) | Shortened encoder windows and what they changed |
+| [Settings that suit the PC](docs/automatic-settings.md) | How a session picks its models, what happens when the text falls behind, what a weak PC can expect, what was not measured |
 | [Language identification](docs/language-identification.md) | Why short sentences were written in the wrong language, what changed, the measurements |
 | [How soon the text appears](docs/live-latency.md) | The delays between speech and text, what changed, how to measure them |
 | [Word error rate of the Indian languages](docs/error-rate.md) | Where the errors came from, the letter model and number rules that lowered them, what was tried and dropped |

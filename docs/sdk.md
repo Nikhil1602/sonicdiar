@@ -29,9 +29,9 @@ the live transcript labelled by speaker. See [§9](#9-the-test-page-sonicdiar-ui
 import sonicdiar as sd
 
 sd.fetch_models("models", "core")                         # once: voice detection (~50 MB)
-sd.fetch_models("models", only="whisper-small")           # for transcription (~490 MB)
+sd.fetch_models("models", only="auto")                    # the Whisper model for this PC (260-570 MB)
 
-config = {"transcription": {"whisper_model": "ggml-small.bin"}}
+config = {"transcription": {}}
 with sd.Session(config) as session:
     for event in session.events(seconds=60):
         if event["type"] == "final":
@@ -43,7 +43,7 @@ print(session.summary)
 ```js
 const sd = require('sonicdiar');
 await sd.fetchModels('models', 'core');
-const session = new sd.Session({ transcription: { whisper_model: 'ggml-small.bin' } });
+const session = new sd.Session({ transcription: {} });
 for await (const e of session.events({ seconds: 60 })) if (e.type === 'final') console.log(e.text);
 ```
 
@@ -52,7 +52,7 @@ for await (const e of session.events({ seconds: 60 })) if (e.type === 'final') c
 #include "sonicdiar.h"
 sd_models_fetch("models", "core", NULL, NULL, NULL);
 sd_session *s;
-if (sd_session_start("{\"transcription\": {\"whisper_model\": \"ggml-small.bin\"}}", &s) != SD_OK) {
+if (sd_session_start("{\"transcription\": {}}", &s) != SD_OK) {
     char *e = sd_last_error(); fprintf(stderr, "%s\n", e); sd_string_free(e); return 1;
 }
 char *ev;
@@ -107,15 +107,15 @@ processing on and no transcription. Unknown fields are an error, so typos are ca
 | `language` | `"auto"` | `"auto"` or `en`, `zh`, `es`, `fr`, `bn`, `gu`, `hi`, `kn`, `ml`, `mr`, `pa`, `ta`, `te`, `or`, `ur`. |
 | `languages` | `[]` | The languages Auto chooses from, for example `["hi", "en"]`; empty means all of them. Naming the meeting's languages makes Auto more reliable on short and mixed speech. |
 | `mixed_speech` | `"auto"` | Speech that mixes an Indian language with English. `"auto"`: each sentence is written in the language the two engines find it to be in; a sentence with many English words can still be taken for English, and Whisper then writes all of it in English. `"native"`: a sentence that could be either is written in the Indian language, word for word (English words in its script, or in English letters with `english_as_english`); sentences that are clearly English are still written in English. Needs IndicConformer and at least one Indian language among the session's languages. See [language-identification.md](language-identification.md). |
-| `whisper_model` | `"ggml-large-v3-turbo-q5_0.bin"` | Whisper model file (group `asr`); `null` for IndicConformer only. Loaded only if a language of the session needs it. |
+| `whisper_model` | `"auto"` | `"auto"`: the best installed Whisper model that keeps up with speech on this PC, large-v3-turbo with a graphics card that the build can use and `small` on a processor. A session that falls behind all the same changes to a lighter model if one is installed. The `models` event says what was chosen ([automatic-settings.md](automatic-settings.md)). A file name (group `asr`): that model, never another. `null`: IndicConformer only. Whisper is loaded only if a language of the session needs it. |
 | `indic` | `null` | IndicConformer for the 11 Indian languages (group `indic`, 2.5 GB, gated). `null`: on when it is installed. `false` sends Indian languages to Whisper, which makes several times more errors on them. |
-| `indic_compact` | `false` | Load IndicConformer with its compact copy, `encoder.int8.onnx` beside the model's files (8-bit weights): 0.9 GB of memory where the published model takes 2.6 GB, 1.4 times as fast, and the same word error on FLEURS within what the test can show ([report](compact-model.md)). The copy is made once on the machine with `python tools/models/quantize_indicconformer.py`. A session that asks for it and does not find it does not start. |
+| `indic_compact` | `null` | Load IndicConformer with its compact copy, `encoder.int8.onnx` beside the model's files (8-bit weights): 0.9 GB of memory where the published model takes 2.6 GB, 1.4 times as fast, and the same word error on FLEURS within what the test can show ([report](compact-model.md)). The copy is made once on the machine with `python tools/models/quantize_indicconformer.py`. `null`: used when it has been made and the PC has less than 4 GB of memory available or runs at most 4 threads. `true`: always; a session that does not find it does not start. `false`: never. |
 | `indic_lm` | `null` | Directory of language models for IndicConformer: a word model `<code>.bin` per language and, where it is there, a letter model `<code>.letters.bin` beside it. A language with a word model and no letter model is transcribed with more errors, and the session says so in a `warning` when it starts. `null`: `<models_dir>/lm` when it exists. `"none"`: no language model. |
 | `partials` | `true` | `partial` events while someone speaks. |
 | `numbers_as_digits` | `true` | Spoken numbers as digits (Indian languages). |
 | `english_as_english` | `false` | The English words of a sentence in any of the 11 Indian languages in English letters: "बेसिकली ये एक ऐसी चीज है" becomes "basically ये एक ऐसी चीज है", "অফিসের" becomes "office-এর". Words are recognised by sound against an English dictionary, with a reviewed list of native words per language; a word that could be either, and a word that reads as an English name ("टेक्सास"), stays as it is. Word counts and timings do not change. Off by default, because it changes the engine's text (the published error rates were measured without it). Needs IndicConformer. See [english-words.md](english-words.md). |
 | `custom_words` | `[]` | Names and terms the session expects, each in the script of the language it is spoken in: `["નિખિલ", "क्वांटम"]`. IndicConformer then writes them more often, also with an ending ("રામ" covers "રામને"). With the right words listed, 82% of the words outside the word model were written right on the FLEURS test set, against 51% without a list. A word in Latin letters cannot match, and Whisper's languages are not affected. Keep the list to the words of the session: a long list also writes its words where they were not said, and the session says so in a `warning` above 1,000 entries ([custom-words.md](custom-words.md)). |
-| `gpu`, `gpu_device` | `false`, `0` | Whisper on the GPU (GPU builds only). |
+| `gpu`, `gpu_device` | `null`, `0` | Whisper on a graphics card (GPU builds only). `null`: if the PC has one with enough free memory, a separate card before graphics built into the processor. `true`: on the card `gpu_device`. `false`: on the processor. |
 | `threads` | engine default | CPU threads per engine. |
 
 ## 3. Events
@@ -140,6 +140,7 @@ that source's timeline. Speakers are `S1`, `S2`, ... per source.
 | `audio_dropped` | `source`, `frames` | The disk stalled longer than the in-memory buffer (30 s). |
 | `disk_space_low`, `journal_paused`, `journal_resumed` | `free_bytes` | Disk space handling. |
 | `journal_error`, `journal_recovered` | `message`, `disk_full` | Write errors and recovery. |
+| `models` | `whisper`, `graphics_card`, `indic`, `indic_compact`, `reason` | Which models transcribe: Whisper's file and the card it runs on (null: the processor), and whether IndicConformer is loaded and from its compact copy. `reason` is a sentence for the user. Sent once when the session starts, and again if it fell behind and changed to a lighter model. |
 | `warning` | `message` | Non-fatal problems. |
 | `health` | `elapsed`, `sources` [{`source`,`timeline`,`dropped_frames`,`device_glitches`,`restarts`,`drift_ppm`}] | With `health`. |
 
@@ -160,7 +161,7 @@ compiled into the library, so a tampered or partial download is never used.
 | Group | Contents | Size | Licence |
 |---|---|---|---|
 | `core` | Silero VAD + this platform's ONNX Runtime | ~50 MB | MIT |
-| `asr` | Whisper models (pick one with `only`, e.g. `whisper-small`, `whisper-large-v3-turbo-q5`) | 0.5–1.6 GB each | MIT |
+| `asr` | Whisper models. Pick one with `only`: `"auto"` is the one that suits this PC, which `list_models` marks as `recommended` (`whisper-small-q8` or `whisper-large-v3-turbo-q5`) | 0.3–1.6 GB each | MIT |
 | `diar` | WeSpeaker ResNet34 (speaker embeddings) + pyannote segmentation-3.0 | ~33 MB | CC BY 4.0 (attribution: WeSpeaker / VoxCeleb), MIT |
 | `indic` | IndicConformer (11 Indian languages) | 2.5 GB | MIT; gated on Hugging Face: needs a token (`HF_TOKEN`) |
 
@@ -198,10 +199,15 @@ Starting a session loads the speech models, which can take a few seconds.
 
 ## 8. Known limits
 
-- **Without a GPU, use Whisper `small` for live transcription.** On a laptop CPU (i5-12450HX,
-  12 threads), `small` runs at 0.35× real time with the shortened encoder windows. The large
-  models stay 2–3× slower than real time, so their transcripts fall behind and `stop` waits
-  for the backlog. Measurements: [asr-speed.md](asr-speed.md).
+- **Without a graphics card, Whisper `small` is the largest model that keeps up.** The large
+  models take 2–3 s of computing for a second of speech on a laptop processor (i5-12450HX), so
+  their text falls behind and `stop` waits for the rest. `"auto"` does not pick them there.
+  No old or two-core processor was measured: with this
+  one held to 2 threads, `small` takes 0.78 s for a second of speech, which leaves little room
+  ([automatic-settings.md](automatic-settings.md)).
+- **Release builds need a processor with AVX2 for Whisper** (Intel Core from 2013 on, AMD from
+  2015 on; many Pentium and Celeron processors lack it). Without it, a session of Indian
+  languages runs on IndicConformer and any other language is an error at start.
 - **Diarization** labels are refined as more speech comes in (`speaker_revision`); the first
   label of an utterance can change. A new voice has no label until about 4 s of its speech
   have been heard, and a person who says less than that in a whole session may never get one.
@@ -233,10 +239,10 @@ cargo run --release -p sonicdiar-ui -- --models models
   - mixed speech: left to Auto, or leaning towards the Indian language ("Keep the words as spoken");
   - English words in English letters, in sentences of the Indian languages (on by default on the page; `english_as_english`);
   - names and terms to expect, one to a line in the script of the language (`custom_words`);
-  - Whisper on the graphics card, in a build with GPU support (`--features vulkan`; on by default there), and which card;
-  - speech model (any downloaded Whisper model, or off);
+  - speech model: automatic (the default; the page says what was picked and why), any downloaded Whisper model, or off;
+  - Whisper on the graphics card, in a build with GPU support (`--features vulkan`): automatic, on or off, and which card;
   - IndicConformer (on by default when it is installed; the page shows whether its language models were found);
-  - the smaller IndicConformer, offered once its compact copy has been made (`indic_compact`);
+  - the smaller IndicConformer, once its compact copy has been made: automatic, on or off (`indic_compact`);
   - microphone and system audio device (both can also be switched while recording);
   - speaker labels and overlap marking;
   - live partial text;

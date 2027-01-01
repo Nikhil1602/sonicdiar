@@ -1771,6 +1771,7 @@ dependencies = [
  "sha2",
  "tar",
  "thiserror",
+ "tracing",
  "tracing-subscriber",
  "ureq",
  "zip",

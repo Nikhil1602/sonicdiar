@@ -78,7 +78,11 @@ pub struct Transcription {
     ///   for word (English words in its script). Sentences that are clearly in English or
     ///   another Whisper language are still written in that language. Needs IndicConformer.
     pub mixed_speech: String,
-    /// Whisper ggml model file. `None`: Whisper off (then IndicConformer must be on). It is
+    /// Whisper ggml model file, or `"auto"` (the default): the best installed model that keeps
+    /// up with speech on this PC, which is large-v3-turbo with a graphics card the build can
+    /// use and `small` on a processor. With `"auto"`, a session that falls behind the speech
+    /// all the same changes to a lighter model if one is installed. [`crate::Event::Models`]
+    /// says what was chosen. `None`: Whisper off (then IndicConformer must be on). Whisper is
     /// loaded only if a language of this session needs it.
     pub whisper_model: Option<PathBuf>,
     /// IndicConformer for the Indian languages, from `<models_dir>/indicconformer/assets`
@@ -89,10 +93,11 @@ pub struct Transcription {
     /// Load IndicConformer with the compact copy of its encoder (`encoder.int8.onnx` beside
     /// the model's files, 8-bit weights): about 0.9 GB of memory in place of 2.6 GB, and less
     /// computing. Its word error on FLEURS differs from the published model's by less than
-    /// the test can show (docs/compact-model.md). Off by default. The copy is made once on
-    /// the machine by `tools/models/quantize_indicconformer.py`; a session that asks for it
-    /// and does not find it does not start.
-    pub indic_compact: bool,
+    /// the test can show (docs/compact-model.md). `None` (the default): when the copy is there
+    /// and the PC has less than 4 GB of memory available or runs at most 4 threads. The copy
+    /// is made once on the machine by `tools/models/quantize_indicconformer.py`; a session
+    /// that asks for it with `true` and does not find it does not start.
+    pub indic_compact: Option<bool>,
     /// Directory of IndicConformer language models, which lower its error rate: a word model
     /// `<code>.bin` per language and, where it is there, a letter model `<code>.letters.bin`
     /// beside it. `None` (the default): `<models_dir>/lm` when that directory exists.
@@ -117,8 +122,11 @@ pub struct Transcription {
     /// word model (`indic_lm`). Keep the list to the words of the session: each listed word
     /// is also written a little more often where it was not said (docs/custom-words.md).
     pub custom_words: Vec<String>,
-    /// Run Whisper on the GPU (builds with GPU support only).
-    pub gpu: bool,
+    /// Run Whisper on a graphics card (builds with GPU support only). `None` (the default):
+    /// when the PC has one with enough free memory, a separate card before graphics built
+    /// into the processor. `true`: on the card `gpu_device`. `false`: on the processor.
+    pub gpu: Option<bool>,
+    /// The card for `gpu: true`, counted in whisper.cpp's order from 0.
     pub gpu_device: i32,
     /// CPU threads per engine; `None`: the engine's default.
     pub threads: Option<usize>,
@@ -130,15 +138,15 @@ impl Default for Transcription {
             language: "auto".into(),
             languages: Vec::new(),
             mixed_speech: "auto".into(),
-            whisper_model: Some(PathBuf::from("ggml-large-v3-turbo-q5_0.bin")),
+            whisper_model: Some(PathBuf::from(crate::auto::AUTO)),
             indic: None,
-            indic_compact: false,
+            indic_compact: None,
             indic_lm: None,
             partials: true,
             numbers_as_digits: true,
             english_as_english: false,
             custom_words: Vec::new(),
-            gpu: false,
+            gpu: None,
             gpu_device: 0,
             threads: None,
         }
@@ -193,6 +201,28 @@ mod tests {
         assert_eq!(t.language, "hi");
         assert!(t.whisper_model.is_some());
         assert!(Config::from_json(r#"{"sytem": "none"}"#).is_err());
+    }
+
+    #[test]
+    fn what_suits_the_pc_is_the_default_and_can_be_settled() {
+        let t = |json: &str| Config::from_json(json).unwrap().transcription.unwrap();
+        for json in [
+            r#"{"transcription": {}}"#,
+            r#"{"transcription": {"whisper_model": "auto", "gpu": null, "indic_compact": null}}"#,
+        ] {
+            let t = t(json);
+            assert_eq!(t.whisper_model.as_deref(), Some(Path::new("auto")));
+            assert_eq!((t.gpu, t.indic_compact), (None, None));
+        }
+        // Configurations written before these could be left open keep their meaning.
+        let t = t(
+            r#"{"transcription": {"whisper_model": "ggml-small.bin", "gpu": true, "indic_compact": false}}"#,
+        );
+        assert_eq!(
+            t.whisper_model.as_deref(),
+            Some(Path::new("ggml-small.bin"))
+        );
+        assert_eq!((t.gpu, t.indic_compact), (Some(true), Some(false)));
     }
 
     #[test]

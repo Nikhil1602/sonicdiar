@@ -2,15 +2,17 @@
 //! [`Event`]s until it is stopped.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use sd_capture::DeviceSelector;
 use sd_core::Source;
-use sd_engine::{AsrSetup, Recorder, RecorderConfig};
+use sd_engine::{AsrModels, AsrSetup, Recorder, RecorderConfig};
 use serde::Serialize;
 
+use crate::auto::{self, Candidate, Machine};
 use crate::config::{Config, Transcription};
-use crate::engines::{Engines, IndicOptions, WhisperOptions};
+use crate::engines::{Engines, Indic, IndicOptions, WhisperOptions};
 use crate::events::{self, Event, SourceHealth};
 use crate::{Error, Result};
 
@@ -346,7 +348,160 @@ fn compact_encoder(dir: &Path) -> Result<()> {
     )))
 }
 
-fn asr_setup(cfg: &Config) -> Result<Option<(AsrSetup, Vec<String>)>> {
+/// The plan for a session whose Whisper cannot run on this processor: IndicConformer alone,
+/// if it covers the languages asked for.
+fn plan_without_whisper(t: &Transcription, indic_installed: bool) -> Result<AsrPlan> {
+    let without = Transcription {
+        whisper_model: None,
+        ..t.clone()
+    };
+    let mut plan = asr_plan(&without, indic_installed)
+        .map_err(|e| Error::Config(format!("{e}. {}", sd_asr::whisper::NEEDS_AVX2)))?;
+    plan.warnings.push(format!(
+        "Only the Indian languages are transcribed: {}",
+        sd_asr::whisper::NEEDS_AVX2
+    ));
+    Ok(plan)
+}
+
+/// The ways to run Whisper that `t` leaves open, best first; one if it settles them.
+fn whisper_ways(cfg: &Config, t: &Transcription, machine: &Machine) -> Result<Vec<Candidate>> {
+    let Some(model) = &t.whisper_model else {
+        return Ok(Vec::new());
+    };
+    if model.as_os_str() != auto::AUTO {
+        let path = cfg.model_path(model);
+        if !path.exists() {
+            return Err(Error::Config(format!(
+                "{} not found; fetch the models first (group \"asr\")",
+                path.display()
+            )));
+        }
+        let card = match t.gpu {
+            Some(false) => None,
+            Some(true) => machine.card(t.gpu_device),
+            // Graphics built into the processor can be slower than the processor.
+            None => machine.best_card().filter(|c| !c.built_in),
+        };
+        return Ok(vec![Candidate {
+            model: path,
+            card: card.cloned(),
+        }]);
+    }
+    let ways = auto::candidates(machine, t.gpu, t.gpu_device, |file| {
+        cfg.models_dir.join(file).is_file()
+    });
+    if ways.is_empty() {
+        let file = machine.recommended_whisper();
+        return Err(Error::Config(format!(
+            "no Whisper model in {}; fetch the one for this PC: \"{}\"",
+            cfg.models_dir.display(),
+            crate::models::id_of(file).unwrap_or(file.into())
+        )));
+    }
+    Ok(ways)
+}
+
+/// Graphics cards found too slow for every model, and how that was seen. Kept for the life of
+/// the process, so that the next session does not load a model only to find it again.
+static HOPELESS_CARDS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+fn hopeless_cards() -> std::sync::MutexGuard<'static, Vec<(String, String)>> {
+    HOPELESS_CARDS.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Why this way need not be tried, if its card was found hopeless before.
+fn known_hopeless(way: &Candidate) -> Option<String> {
+    let card = way.card.as_ref()?;
+    let known = hopeless_cards();
+    let (_, why) = known.iter().find(|(name, _)| *name == card.name)?;
+    Some(why.clone())
+}
+
+/// Loads the first of `ways` that loads and keeps up. Returns the engines, which way it was
+/// (None: no Whisper) and why the ones before it were passed over.
+fn load_first_that_keeps_up(
+    cfg: &Config,
+    t: &Transcription,
+    indic: &Indic,
+    ways: &[Candidate],
+) -> Result<(Engines, Option<usize>, Option<String>)> {
+    let mut passed = None;
+    for (i, way) in ways.iter().enumerate() {
+        let rest = &ways[i + 1..];
+        let limit = way.time_limit(rest);
+        if let Some(why) = limit.and_then(|_| known_hopeless(way)) {
+            passed = Some(why);
+            continue;
+        }
+        let engines = match load_way(cfg, t, indic, way) {
+            Ok(engines) => engines,
+            Err(e) if rest.is_empty() => return Err(e),
+            Err(e) => {
+                tracing::warn!("{} on {}: {e}", way.name(), way.place());
+                passed = Some(format!("{} did not load on {}", way.name(), way.place()));
+                continue;
+            }
+        };
+        if let (Some(limit), Some(whisper)) = (limit, &engines.whisper) {
+            let took = whisper.trial();
+            tracing::info!("{} on {}: trial {took:?}", way.name(), way.place());
+            if !took.as_ref().is_ok_and(|t| *t <= limit) {
+                let why = format!("{} is too slow on {}", way.name(), way.place());
+                if took.is_ok_and(|t| t >= auto::HOPELESS_TRIAL) {
+                    hopeless_cards().push((way.place(), why.clone()));
+                }
+                passed = Some(why);
+                continue;
+            }
+        }
+        return Ok((engines, Some(i), passed));
+    }
+    Ok((indic.with_whisper(None, t.threads)?, None, None))
+}
+
+fn load_way(cfg: &Config, t: &Transcription, indic: &Indic, way: &Candidate) -> Result<Engines> {
+    let options = WhisperOptions {
+        gpu: way.card.is_some(),
+        gpu_device: way.card.as_ref().map_or(0, |c| c.index),
+        ..Default::default() // greedy decoding keeps live latency low
+    };
+    indic.with_whisper(Some((&cfg.model_path(&way.model), &options)), t.threads)
+}
+
+/// Why Whisper runs as `chosen`, as a sentence for the user.
+fn whisper_reason(
+    t: &Transcription,
+    machine: &Machine,
+    chosen: Option<&Candidate>,
+    passed: Option<String>,
+) -> String {
+    let Some(chosen) = chosen else {
+        return "IndicConformer covers every language of this session.".into();
+    };
+    let what = format!("{} runs on {}", chosen.name(), chosen.place());
+    if t.whisper_model.as_deref() != Some(Path::new(auto::AUTO)) {
+        return format!("{what}: the model was set.");
+    }
+    match passed {
+        Some(passed) => format!("{what}: {passed}."),
+        None if chosen.card.is_some() => format!("{what}: it is fast enough for live text."),
+        None if t.gpu == Some(false) => format!("{what}: the graphics card is switched off."),
+        None if machine.graphics_cards.is_empty() => {
+            format!("{what}: no graphics card that SonicDiar can use was found.")
+        }
+        None => format!("{what}: no graphics card has enough free memory."),
+    }
+}
+
+/// What a session needs to transcribe, what it will transcribe with, and problems to report.
+struct Setup {
+    asr: AsrSetup,
+    models: AsrModels,
+    warnings: Vec<String>,
+}
+
+fn asr_setup(cfg: &Config) -> Result<Option<Setup>> {
     let Some(t) = &cfg.transcription else {
         return Ok(None);
     };
@@ -355,27 +510,46 @@ fn asr_setup(cfg: &Config) -> Result<Option<(AsrSetup, Vec<String>)>> {
             "transcription needs processing (voice activity detection)".into(),
         ));
     }
-    let plan = asr_plan(t, crate::models::indic_installed(&cfg.models_dir))?;
-    let whisper = t
-        .whisper_model
-        .as_ref()
-        .filter(|_| plan.whisper)
-        .map(|p| cfg.model_path(p));
+    let mut machine = Machine::without_cards();
+    let indic_installed = crate::models::indic_installed(&cfg.models_dir);
+    let mut plan = asr_plan(t, indic_installed)?;
+    if plan.whisper && !machine.whisper_runs {
+        plan = plan_without_whisper(t, indic_installed)?;
+    }
+    let mut warnings = plan.warnings;
+    let ways = if plan.whisper {
+        if t.gpu != Some(false) {
+            machine.graphics_cards = sd_asr::whisper::graphics_cards();
+        }
+        if t.gpu == Some(true) && machine.card(t.gpu_device).is_none() {
+            warnings.push(format!(
+                "gpu has no effect: there is no graphics card {} that this build can use",
+                t.gpu_device
+            ));
+        }
+        whisper_ways(cfg, t, &machine)?
+    } else {
+        Vec::new()
+    };
     let indic = plan
         .indic
         .then(|| cfg.models_dir.join("indicconformer").join("assets"));
-    for p in whisper.iter().chain(indic.iter()) {
-        if !p.exists() {
-            return Err(Error::Config(format!(
-                "{} not found; fetch the models first (group \"asr\" or \"indic\")",
-                p.display()
-            )));
-        }
+    if let Some(dir) = indic.as_deref().filter(|d| !d.exists()) {
+        return Err(Error::Config(format!(
+            "{} not found; fetch the models first (group \"indic\")",
+            dir.display()
+        )));
     }
     // A session that does not load IndicConformer has nothing to make smaller.
-    let compact = t.indic_compact && indic.is_some();
+    let compact = indic.is_some()
+        && t.indic_compact.unwrap_or_else(|| {
+            machine.wants_compact() && crate::models::indic_compact_installed(&cfg.models_dir)
+        });
     if let Some(dir) = indic.as_deref().filter(|_| compact) {
         compact_encoder(dir)?;
+    }
+    if indic.is_some() && !compact {
+        warnings.extend(machine.memory_warning());
     }
     let options = IndicOptions {
         compact,
@@ -386,7 +560,6 @@ fn asr_setup(cfg: &Config) -> Result<Option<(AsrSetup, Vec<String>)>> {
         auto_lean: plan.lean,
         ..Default::default()
     };
-    let mut warnings = plan.warnings;
     let named = match plan.language {
         sd_asr::LanguageChoice::Fixed(l) => vec![l],
         sd_asr::LanguageChoice::Auto => plan.wanted.clone(),
@@ -396,17 +569,39 @@ fn asr_setup(cfg: &Config) -> Result<Option<(AsrSetup, Vec<String>)>> {
         warnings.extend(letter_model_warning(dir, &named));
     }
     warnings.extend(custom_words_warnings(&t.custom_words, searched, &named));
-    let engines = Engines::load(
-        whisper.as_deref(),
-        indic.as_deref(),
-        &options,
-        &WhisperOptions {
-            gpu: t.gpu,
-            gpu_device: t.gpu_device,
-            ..Default::default() // greedy decoding keeps live latency low
-        },
-        t.threads,
-    )?;
+    let indic = Indic::load(indic.as_deref(), &options, t.threads)?;
+    let (engines, chosen, passed) = load_first_that_keeps_up(cfg, t, &indic, &ways)?;
+    let rest = chosen.map_or(&[][..], |i| &ways[i + 1..]);
+    let chosen = chosen.map(|i| &ways[i]);
+    let automatic = t.whisper_model.as_deref() == Some(Path::new(auto::AUTO));
+    warnings.extend(chosen.filter(|_| automatic).and_then(auto::slow_warning));
+    let models = |way: Option<&Candidate>, reason: String| AsrModels {
+        whisper: way.map(Candidate::name),
+        graphics_card: way.and_then(|w| w.card.as_ref()).map(|c| c.name.clone()),
+        indic: plan.indic,
+        indic_compact: compact,
+        reason,
+    };
+    let lighter = chosen.and_then(|c| auto::lighter(c, rest)).map(|way| {
+        let models = models(
+            Some(&way),
+            format!(
+                "The text fell behind the speech: changed to the lighter model {}.",
+                way.name()
+            ),
+        );
+        let (cfg, t) = (cfg.clone(), t.clone());
+        let load: sd_engine::Lighter = Arc::new(move || {
+            let engines = load_way(&cfg, &t, &indic, &way).map_err(|e| e.to_string())?;
+            Ok(sd_engine::LighterEngines {
+                router: engines.router,
+                detector: Some(engines.detector),
+                models: models.clone(),
+            })
+        });
+        load
+    });
+    let models = models(chosen, whisper_reason(t, &machine, chosen, passed));
     let mut allowed = engines.supported.clone();
     if !plan.wanted.is_empty() {
         allowed.retain(|l| plan.wanted.contains(l));
@@ -446,8 +641,13 @@ fn asr_setup(cfg: &Config) -> Result<Option<(AsrSetup, Vec<String>)>> {
         router: engines.router,
         detector: Some(engines.detector),
         speakers,
+        lighter,
     };
-    Ok(Some((setup, warnings)))
+    Ok(Some(Setup {
+        asr: setup,
+        models,
+        warnings,
+    }))
 }
 
 impl Session {
@@ -502,9 +702,10 @@ impl Session {
             });
         }
         let (notices_tx, notices) = crossbeam_channel::unbounded();
-        if let Some((setup, warnings)) = asr_setup(&cfg)? {
-            rc.asr = Some(setup);
-            for message in warnings {
+        if let Some(setup) = asr_setup(&cfg)? {
+            rc.asr = Some(setup.asr);
+            let _ = notices_tx.send(events::models(setup.models));
+            for message in setup.warnings {
                 let _ = notices_tx.send(Event::Warning { message });
             }
         }
@@ -710,6 +911,107 @@ mod tests {
         let plan = asr_plan(&t(r#"{"language": "en", "mixed_speech": "native"}"#), true).unwrap();
         assert!(plan.whisper && !plan.indic && plan.warnings.is_empty());
         assert_eq!(plan.lean, 0.0);
+    }
+
+    /// A PC with these graphics cards (name, built in), each with 4 GB free.
+    fn pc(cards: &[(&str, bool)]) -> Machine {
+        let mut m = Machine::without_cards();
+        m.graphics_cards = cards
+            .iter()
+            .enumerate()
+            .map(|(i, &(name, built_in))| sd_asr::whisper::GraphicsCard {
+                index: i as i32,
+                name: name.into(),
+                built_in,
+                memory_total: 4 << 30,
+                memory_free: 4 << 30,
+            })
+            .collect();
+        m
+    }
+
+    #[test]
+    fn whisper_is_chosen_from_what_is_installed_or_taken_as_set() {
+        let dir = std::env::temp_dir().join(format!("sd-auto-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = Config {
+            models_dir: dir.clone(),
+            ..Default::default()
+        };
+        let ways = |json: &str, m: &Machine| -> Result<Vec<(String, String)>, String> {
+            whisper_ways(&cfg, &t(json), m)
+                .map(|w| w.iter().map(|c| (c.name(), c.place())).collect())
+                .map_err(|e| e.to_string())
+        };
+        let (none, both) = (pc(&[]), pc(&[("UHD", true), ("RTX", false)]));
+        // Nothing installed: the model to fetch depends on the PC.
+        let e = ways("{}", &none).unwrap_err();
+        assert!(e.contains("\"whisper-small-q8\""), "{e}");
+        let e = ways("{}", &both).unwrap_err();
+        assert!(e.contains("\"whisper-large-v3-turbo-q5\""), "{e}");
+
+        let (q8, turbo) = ("ggml-small-q8_0.bin", "ggml-large-v3-turbo-q5_0.bin");
+        for f in [q8, turbo] {
+            std::fs::write(dir.join(f), b"").unwrap();
+        }
+        let way = |f: &str, p: &str| (f.to_string(), p.to_string());
+        assert_eq!(ways("{}", &none).unwrap(), [way(q8, "the processor")]);
+        assert_eq!(
+            ways("{}", &both).unwrap(),
+            [way(turbo, "RTX"), way(q8, "RTX"), way(q8, "the processor")]
+        );
+        // A model that was set is never exchanged; an open `gpu` takes a separate card only.
+        let set = format!(r#"{{"whisper_model": "{turbo}"}}"#);
+        assert_eq!(ways(&set, &both).unwrap(), [way(turbo, "RTX")]);
+        let uhd = pc(&[("UHD", true)]);
+        assert_eq!(ways(&set, &uhd).unwrap(), [way(turbo, "the processor")]);
+        let on = format!(r#"{{"whisper_model": "{turbo}", "gpu": true}}"#);
+        assert_eq!(ways(&on, &uhd).unwrap(), [way(turbo, "UHD")]);
+        let e = ways(r#"{"whisper_model": "nothing.bin"}"#, &none).unwrap_err();
+        assert!(e.contains("nothing.bin not found"), "{e}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_application_is_told_why_a_model_was_chosen() {
+        let (none, rtx) = (pc(&[]), pc(&[("RTX", false)]));
+        let small = Candidate {
+            model: "ggml-small-q8_0.bin".into(),
+            card: None,
+        };
+        let why = |json: &str, m: &Machine, passed: Option<&str>| {
+            whisper_reason(&t(json), m, Some(&small), passed.map(String::from))
+        };
+        assert!(why("{}", &none, None).contains("no graphics card that SonicDiar can use"));
+        assert!(why(r#"{"gpu": false}"#, &none, None).contains("switched off"));
+        assert!(why("{}", &rtx, None).contains("enough free memory"));
+        assert_eq!(
+            why("{}", &rtx, Some("X is too slow on RTX")),
+            "ggml-small-q8_0.bin runs on the processor: X is too slow on RTX."
+        );
+        let set = why(r#"{"whisper_model": "ggml-small-q8_0.bin"}"#, &none, None);
+        assert!(set.ends_with("the model was set."), "{set}");
+        let on_card = Candidate {
+            card: rtx.graphics_cards.first().cloned(),
+            ..small.clone()
+        };
+        let w = whisper_reason(&t("{}"), &rtx, Some(&on_card), None);
+        assert_eq!(
+            w,
+            "ggml-small-q8_0.bin runs on RTX: it is fast enough for live text."
+        );
+        assert!(whisper_reason(&t("{}"), &none, None, None).contains("IndicConformer"));
+    }
+
+    #[test]
+    fn a_processor_whisper_cannot_use_leaves_the_indian_languages() {
+        let plan = plan_without_whisper(&t("{}"), true).unwrap();
+        assert!(plan.indic && !plan.whisper);
+        assert!(plan.warnings[0].contains("AVX2"), "{:?}", plan.warnings);
+        for (json, indic) in [(r#"{"languages": ["hi", "en"]}"#, true), ("{}", false)] {
+            let e = plan_without_whisper(&t(json), indic).unwrap_err();
+            assert!(e.to_string().contains("AVX2"), "{e}");
+        }
     }
 
     #[test]

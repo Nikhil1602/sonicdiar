@@ -7,9 +7,9 @@ cancellation, voice activity detection, live transcription in 15 languages and s
 import sonicdiar as sd
 
 sd.fetch_models("models", "core")      # once: voice detection + ONNX Runtime (~50 MB)
-sd.fetch_models("models", only="whisper-small")  # for transcription (~490 MB)
+sd.fetch_models("models", only="auto")  # the Whisper model for this PC (260-570 MB)
 
-config = {"transcription": {"whisper_model": "ggml-small.bin"}}
+config = {"transcription": {}}
 with sd.Session(config) as session:
     for event in session.events(seconds=30):
         if event["type"] == "final":
