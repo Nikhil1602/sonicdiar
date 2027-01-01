@@ -54,6 +54,10 @@ The models are pinned by SHA-256 in `models/manifest.json` (group `diar`).
 
 ## 4. Live diarization
 
+> The rules for live labels changed in January 2027: when a voice is a new speaker, when the
+> answer is "not sure yet", and what re-clustering keeps. See [speaker-rules.md](speaker-rules.md).
+> This section describes and measures the rules of October 2026.
+
 How it works:
 - **Live assignment.** Each final transcript's audio is cut into 3 s windows. The utterance joins the nearest speaker centroid within distance 1.0, otherwise it starts a new speaker. Each window also gets its own speaker, so an utterance can be split where the speaker changes. Utterances too short for a window take the previous speaker.
 - **Re-clustering.** Every 60 s of audio, and at the end of the session, all windows are re-clustered. The new clusters are matched to the current ids by maximum shared windows (Hungarian), so "S2" stays "S2". Finals whose speaker changes produce `AsrEvent::SpeakerRevision`.
@@ -124,7 +128,7 @@ cargo run --release -p sdctl -- diar eval --overlap
 
 Live replay (add `--overlap` for overlap marks, and `--asr-model models/ggml-large-v3-turbo-q5_0.bin --gpu` to score the transcript split):
 ```bash
-cargo run --release -p sdctl -- diar online-eval --assign 1.0 --absorb-max 1.2 --overlap
+cargo run --release -p sdctl -- diar online-eval --overlap
 ```
 
 Transcripts with speakers: add `--diarize` to `sdctl record --process ...` or `sdctl process ...`. Parts are printed as `| S2 …` lines and overlaps as `+ S3 also speaking …`; the TSV (`--transcript`) has one row per part and an `overlap` column. `--no-overlap` skips overlap detection.

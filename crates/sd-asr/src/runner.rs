@@ -58,8 +58,8 @@ pub enum AsrEvent {
         /// From the moment the job became available to its result.
         latency_ms: u64,
     },
-    /// Re-clustering changed the speakers of an already emitted final: its majority speaker,
-    /// parts and overlaps as they are now.
+    /// The speakers of an already emitted final are known or different now: its majority
+    /// speaker, parts and overlaps.
     SpeakerRevision {
         source: Source,
         id: u64,
@@ -673,6 +673,79 @@ mod tests {
         assert!(
             revisions.iter().filter(|r| r.0 == 0).count() <= 1,
             "{revisions:?}"
+        );
+    }
+
+    /// Not sure who speaks in the first utterance until the second agrees with it.
+    struct SureLater;
+    impl SpeakerTracker for SureLater {
+        fn add(
+            &mut self,
+            _: Source,
+            id: u64,
+            _: u64,
+            _: &[f32],
+        ) -> (SpeakerInfo, Vec<(u64, SpeakerInfo)>) {
+            match id {
+                0 => (SpeakerInfo::default(), vec![]),
+                _ => (one(0), vec![(0, one(0))]),
+            }
+        }
+        fn finish(&mut self) -> Vec<(Source, u64, SpeakerInfo)> {
+            vec![(Source::System, 0, one(0)), (Source::System, 1, one(0))]
+        }
+    }
+
+    #[test]
+    fn a_final_without_a_speaker_is_named_once_when_it_is_known() {
+        let n = 3 * 16_000;
+        let mut inputs = speech(Source::System, 3.0);
+        inputs.extend([
+            AsrInput::Audio {
+                source: Source::System,
+                first_sample: n,
+                samples: vec![0.1; n as usize],
+            },
+            AsrInput::SpeechStart {
+                source: Source::System,
+                start: n,
+            },
+            AsrInput::SpeechEnd {
+                source: Source::System,
+                start: n,
+                end: 2 * n,
+                echo_unverified: false,
+            },
+        ]);
+        let runner = AsrRunner::new(
+            AsrConfig {
+                partials: false,
+                ..Default::default()
+            },
+            Router::new(vec![Arc::new(Echo)]),
+            Some(Arc::new(Says(Language::English))),
+        )
+        .with_speakers(Box::new(SureLater));
+        let (tx, rx) = crossbeam_channel::unbounded();
+        inputs.into_iter().for_each(|i| tx.send(i).unwrap());
+        drop(tx);
+        let mut seen = Vec::new();
+        runner.run_with(rx, |e| match e {
+            AsrEvent::Transcript(Output::Final {
+                id, speaker, parts, ..
+            }) => seen.push(("final", id, speaker, parts.len())),
+            AsrEvent::SpeakerRevision {
+                id, speaker, parts, ..
+            } => seen.push(("revision", id, Some(speaker), parts.len())),
+            _ => {}
+        });
+        assert_eq!(
+            seen,
+            vec![
+                ("final", 0, None, 0),
+                ("revision", 0, Some(0), 1),
+                ("final", 1, Some(0), 1),
+            ]
         );
     }
 

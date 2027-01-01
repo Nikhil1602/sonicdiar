@@ -13,7 +13,7 @@ pub struct Merge {
 }
 
 /// The dendrogram of `items` (n − 1 merges, sorted by height).
-pub fn average_linkage(items: &[Vec<f32>]) -> Vec<Merge> {
+pub fn average_linkage<V: AsRef<[f32]>>(items: &[V]) -> Vec<Merge> {
     let n = items.len();
     if n < 2 {
         return Vec::new();
@@ -26,7 +26,7 @@ pub fn average_linkage(items: &[Vec<f32>]) -> Vec<Merge> {
     let mut d = vec![0f32; n * (n - 1) / 2];
     for i in 0..n {
         for j in i + 1..n {
-            d[idx(i, j)] = distance(&items[i], &items[j]);
+            d[idx(i, j)] = distance(items[i].as_ref(), items[j].as_ref());
         }
     }
     let mut size = vec![1usize; n];
@@ -122,13 +122,29 @@ pub fn min_cluster_size(n: usize) -> usize {
     12.min(n.div_ceil(10)).max(1)
 }
 
+/// The mean of `vectors`, scaled to unit length (empty without vectors).
+pub fn unit_mean<'a>(vectors: impl IntoIterator<Item = &'a [f32]>) -> Vec<f32> {
+    let mut m: Vec<f32> = Vec::new();
+    for v in vectors {
+        if m.is_empty() {
+            m.resize(v.len(), 0.0);
+        }
+        for (a, b) in m.iter_mut().zip(v) {
+            *a += b;
+        }
+    }
+    let n = m.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-12);
+    m.iter_mut().for_each(|x| *x /= n);
+    m
+}
+
 /// Absorbs clusters with fewer than `min_size` members into the nearest large cluster
 /// (centroid distance between unit vectors), but only when that distance is below
 /// `max_distance`: a small cluster far from every large one is a brief but distinct speaker
 /// and is kept. Labels are renumbered 0.. in order of first appearance. With no large
 /// cluster, the labels are returned unchanged.
-pub fn absorb_small(
-    items: &[Vec<f32>],
+pub fn absorb_small<V: AsRef<[f32]>>(
+    items: &[V],
     labels: &[usize],
     min_size: usize,
     max_distance: f32,
@@ -138,17 +154,14 @@ pub fn absorb_small(
     for &l in labels {
         count[l] += 1;
     }
-    let dim = items.first().map_or(0, |v| v.len());
     let centroid = |c: usize| -> Vec<f32> {
-        let mut m = vec![0f32; dim];
-        for (v, _) in items.iter().zip(labels).filter(|(_, l)| **l == c) {
-            for (a, b) in m.iter_mut().zip(v) {
-                *a += b;
-            }
-        }
-        let n = m.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-12);
-        m.iter_mut().for_each(|x| *x /= n);
-        m
+        unit_mean(
+            items
+                .iter()
+                .zip(labels)
+                .filter(|(_, l)| **l == c)
+                .map(|(v, _)| v.as_ref()),
+        )
     };
     let big: Vec<usize> = (0..k).filter(|&c| count[c] >= min_size).collect();
     if big.is_empty() {

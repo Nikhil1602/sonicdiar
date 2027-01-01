@@ -180,6 +180,7 @@ input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; m
 .turn .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
 .who { font-weight: 650; color: var(--c); background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
 .who:hover { text-decoration: underline dotted; text-underline-offset: 3px; }
+.who.unsure { font-weight: 500; font-style: italic; cursor: help; text-decoration: none; }
 .rename { width: 150px; padding: 1px 6px; font-size: 13.5px; font-weight: 600; border-radius: 6px; }
 .when { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 :root[data-stamps="off"] .when { display: none; }
@@ -483,7 +484,7 @@ pre.cfg { margin: 8px 0; max-height: 280px; overflow: auto; font-size: 12px; bac
 
       <section class="group">
         <h3>Speakers</h3>
-        <label class="check"><input type="checkbox" id="diar" checked><span>Label who is speaking<small>S1, S2, … for each source.</small></span></label>
+        <label class="check"><input type="checkbox" id="diar" checked><span>Label who is speaking<small>S1, S2, … for each source. A new voice gets its name after about 4 seconds of speech.</small></span></label>
         <label class="check"><input type="checkbox" id="overlap" checked><span>Mark when two people talk at once</span></label>
       </section>
 
@@ -607,6 +608,7 @@ const colorOf = new Map();
 let stick = true;         // keep the transcript scrolled to the bottom
 let query = "";           // transcript search, lower case
 let focusKey = null;      // speaker whose turns stay lit while the others dim
+let labelling = false;    // this session labels its speakers
 let editing = false;      // a speaker name is being typed: do not rebuild the transcript under it
 let queue = [];           // model ids waiting to be downloaded, one at a time
 let lastElapsed = 0;
@@ -615,6 +617,7 @@ const SOURCE = { mic: "Mic", system: "System" };
 const SOURCE_ICON = { mic: "mic", system: "speaker" };
 
 function resetSession() {
+  labelling = transcribing() && $("diar").checked;
   utts = new Map(); marks = []; summary = null; allEvents = []; logLines = []; colorOf.clear(); focusKey = null;
   for (const s of Object.keys(lanes)) { lanes[s].hist = []; lanes[s].level = null; }
   renderLog();
@@ -1036,8 +1039,8 @@ function onEvent(ev) {
       break;
     case "speaker_revision": {
       const u = utts.get(key);
-      if (u) { u.speaker = ev.speaker; u.parts = ev.parts; u.overlaps = ev.overlaps; }
-      log(`speakers revised: ${SOURCE[ev.source]} #${ev.utterance} → ${ev.speaker}`);
+      if (u) { u.was = u.speaker; u.speaker = ev.speaker; u.parts = ev.parts; u.overlaps = ev.overlaps; }
+      log(`speaker ${u && u.was ? "revised" : "known"}: ${SOURCE[ev.source]} #${ev.utterance} → ${ev.speaker}`);
       break;
     }
     case "bleed_removed":
@@ -1095,14 +1098,16 @@ function renderLog() {
 }
 
 // ---------------------------------------------------------------- transcript
-function speakerKey(source, speaker) { return speaker ? `${source}:${speaker}` : `${source}:?`; }
+// "mic:S1"; "mic:~" while it is not sure who speaks; "mic:?" without speaker labels.
+function speakerKey(source, speaker, unsure = false) { return `${source}:${speaker || (unsure ? "~" : "?")}`; }
+function named(k) { return !/:[?~]$/.test(k); }
 function speakerName(k) {
   if (names[k]) return names[k];
   const [src, sp] = k.split(":");
-  return sp === "?" ? SOURCE[src] : `${SOURCE[src]} · ${sp}`;
+  return sp === "?" ? SOURCE[src] : `${SOURCE[src]} · ${sp === "~" ? "not sure who" : sp}`;
 }
 function speakerColor(k) {
-  if (k.endsWith(":?")) return "var(--muted)";
+  if (!named(k)) return "var(--muted)";
   if (!colorOf.has(k)) {
     const mine = k.startsWith("mic:") ? 0 : 1, other = 1 - mine;
     const used = new Set(colorOf.values());
@@ -1118,7 +1123,7 @@ function segments() {
     if (u.final && u.parts && u.parts.length) {
       for (const p of u.parts) out.push({ start: p.start, end: p.end, key: speakerKey(u.source, p.speaker), text: p.text, u, pending: false });
     } else {
-      out.push({ start: u.start, end: u.end, key: speakerKey(u.source, u.final ? u.speaker : null), text: u.text, u, pending: !u.final });
+      out.push({ start: u.start, end: u.end, key: speakerKey(u.source, u.final ? u.speaker : null, u.final && labelling), text: u.text, u, pending: !u.final });
     }
   }
   for (const m of marks) out.push({ start: m.at, mark: m.text });
@@ -1183,7 +1188,9 @@ function renderTranscript() {
       el("div", { class: "ava", title: src === "mic" ? "From the microphone" : "From the computer's audio" }, icon(SOURCE_ICON[src])),
       el("div", {},
         el("div", { class: "head" },
-          el("button", { class: "who", title: "Click to rename", onclick: (e) => rename(t.key, e.currentTarget) }, speakerName(t.key)),
+          t.key.endsWith(":~")
+            ? el("span", { class: "who unsure", title: "Too little speech to tell whose voice this is. The name appears as soon as it is clear." }, speakerName(t.key))
+            : el("button", { class: "who", title: "Click to rename", onclick: (e) => rename(t.key, e.currentTarget) }, speakerName(t.key)),
           el("span", { class: "when" }, `${clock(t.start)}–${clock(t.end)}`),
           langs.map((l) => el("span", { class: "badge", title: probs ? probs.map(([c, p]) => `${c} ${(p * 100).toFixed(0)}%`).join(", ") : "Language" }, l)),
           echo ? el("span", { class: "badge echo", title: "Mic text that may be the far end leaking into the mic (echo not verified yet)" }, "echo?") : null,
@@ -1282,7 +1289,7 @@ function summaryCard(s) {
 
 function renderSpeakers(ts) {
   const talk = new Map();
-  for (const t of ts) if (!t.mark && !t.pending && !t.key.endsWith(":?"))
+  for (const t of ts) if (!t.mark && !t.pending && named(t.key))
     for (const s of t.segs) talk.set(t.key, (talk.get(t.key) || 0) + (s.end - s.start));
   const box = $("speakers");
   if (!talk.size) {

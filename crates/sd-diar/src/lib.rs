@@ -5,6 +5,7 @@
 //! * [`cluster`]: average-linkage agglomerative clustering, cut at a distance or at K.
 //! * [`pipeline`]: offline diarization of speech regions (windows -> embeddings -> clusters).
 //! * [`online`]: live per-source diarization with periodic re-clustering and stable ids.
+//! * [`voices`]: its rules: known voice, new speaker, or not sure yet.
 //! * [`segment`]: speech and overlap detection (pyannote segmentation-3.0).
 //! * [`der`]: diarization error rate (missed speech, false alarm, speaker confusion).
 //!
@@ -19,6 +20,7 @@ pub mod fbank;
 pub mod online;
 pub mod pipeline;
 pub mod segment;
+mod voices;
 
 #[derive(Debug, thiserror::Error)]
 pub enum DiarError {

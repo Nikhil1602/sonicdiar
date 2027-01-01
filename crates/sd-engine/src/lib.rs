@@ -137,7 +137,7 @@ pub mod diarization {
                 .collect()
         };
         SpeakerInfo {
-            speaker: Some(u.speaker),
+            speaker: u.speaker,
             turns: spans(u.turns),
             overlaps: spans(u.overlaps),
         }

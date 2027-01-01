@@ -14,7 +14,7 @@ pub struct SpeakerSpan {
 /// What the tracker knows about one utterance.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SpeakerInfo {
-    /// Majority speaker.
+    /// Majority speaker; None while the tracker is not sure who this is.
     pub speaker: Option<u32>,
     /// Who speaks when within the utterance, in time order.
     pub turns: Vec<SpeakerSpan>,

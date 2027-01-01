@@ -45,7 +45,7 @@ It is written in Rust and has the same API in Rust, C, Python and Node.js.
 - **Keeps the recording safe.** Audio goes to a crash-safe, lossless journal on disk. Replaying a journal reproduces the live output bit for bit.
 - **Cleans the audio.** Echo cancellation, gain control and voice detection run before recognition. Noise suppression is available and off by default.
 - **Transcribes live in 15 languages.** English, Chinese, Spanish, French and 11 Indian languages, with automatic language detection and partial text while someone is still speaking.
-- **Labels the speakers.** Each transcript gets a speaker per source. A transcript is split where the speaker changes, overlapping speech is marked, and labels keep their ids when they are corrected later.
+- **Labels the speakers by their voices.** Several people in the system audio of a call are told apart, as are several at one microphone. A new voice becomes a speaker once about 4 seconds of speech agree on it; until then the label is "not sure". A transcript is split where the speaker changes, overlapping speech is marked, and labels keep their ids when they are corrected later.
 - **Fits into an app.** One configuration and one stream of JSON events in Rust, C, Python and Node.js.
 
 ## Measured performance
@@ -73,7 +73,7 @@ Every number here was measured, and each report describes the method and what is
 | Names and terms | With a session's rare words listed (`custom_words`), 82% of the words outside the word model were written right on the FLEURS test set, against 51% without a list; the mean word error of the 11 Indian languages was then 12.9% | [Names and terms](docs/custom-words.md) |
 | IndicConformer in less memory | The compact copy of the model (8-bit weights, `indic_compact`) takes 0.9 GB of memory where the published model takes 2.6 GB, and 0.051 s of computing per second of speech where it takes 0.072 s. Its mean word error on the FLEURS test set is 15.4%, the same as the published model's | [Compact model](docs/compact-model.md) |
 | Speaker labels, offline | 15–16% diarization error on AMI meetings, against 40.5% for a plain baseline | [M4](docs/m4-report.md) |
-| Speaker labels, live | Wrong speaker on 6.9% of transcribed speech as first shown, and 5.6% after re-clustering | [M4](docs/m4-report.md) |
+| Speaker labels, live | 90% of sentences carry the right speaker as first shown, 3% a wrong one and 7% none yet; after the automatic correction 93% are right. Four AMI meetings of four people | [Speaker rules](docs/speaker-rules.md) |
 
 ### Speed
 
@@ -187,6 +187,22 @@ Details are in [A smaller IndicConformer](docs/compact-model.md).
 - **Under about 1.5 s it is still wrong more than one time in four.** Naming the meeting's languages (`languages`) is the strongest remedy.
 
 The chart's figures come from clips the rules were not fitted on; the recorded sessions informed two of the settings. Details are in [Language identification on short sentences](docs/language-identification.md).
+
+### Who is speaking
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/speakers-dark.png">
+    <img src="docs/images/speakers-light.png" width="880" alt="Share of sentences whose speaker label is right, on four AMI meetings of four people each. All sentences as first shown: 90% right, 7% not sure yet, 3% somebody else; after the automatic correction 93% right, 7% somebody else. Sentences under 1 s as first shown: 67% right, 24% not sure yet, 9% somebody else; after correction 78% right, 22% somebody else.">
+  </picture>
+</p>
+
+- **It goes by the voice.** Each finished sentence is compared with the voices heard so far on the same source, so someone who pauses and speaks again keeps their label: the next labelled sentence of a person has the same one 95.5% of the time as first shown.
+- **It says when it is not sure.** A new voice has no label until about 4 seconds of its speech agree. The sentences it said before that are then labelled as well.
+- **Few labels too many.** The 16 people of the four meetings get 24 labels while the meetings run and 15 after the correction.
+- **Very short sentences are the hard part.** Less than a second of speech says little about a voice, and more than one in five of these ends up with the wrong person.
+
+Details are in [When is a voice a new speaker?](docs/speaker-rules.md).
 
 ## Quick start
 
@@ -539,7 +555,7 @@ SonicDiar is at version 0.1.0. Each milestone ended with a report giving the mea
 - **IndicConformer uses about 2.6 GB of memory**, with the word and letter models of one language loaded. Its compact copy (`indic_compact`) uses 0.9 GB and has to be made on the machine first; it was measured on one processor.
 - **Very short sentences can land in the wrong language.** Under about 1.5 s, more than one sentence in four does when all 15 languages are allowed.
 - **The 4-hour run covered capture and processing.** An 8-hour run with transcription and speaker labels is still planned.
-- **Speaker labels were scored on four English AMI meetings** (92 minutes).
+- **Speaker labels were scored on four English AMI meetings** (92 minutes), and the rules for live labels were chosen on them. Someone who says only a few seconds in a whole session can end up without a label or under somebody else's. The microphone and the system audio have separate speakers, and nobody is recognised from an earlier session.
 - **Releases are on GitHub only**, not on PyPI, npm or crates.io.
 
 The plan from M2.5 on, including the cross-platform backend contract and the test strategy, is in [docs/roadmap.md](docs/roadmap.md).
@@ -555,6 +571,7 @@ The plan from M2.5 on, including the cross-platform backend contract and the tes
 | [Language identification](docs/language-identification.md) | Why short sentences were written in the wrong language, what changed, the measurements |
 | [How soon the text appears](docs/live-latency.md) | The delays between speech and text, what changed, how to measure them |
 | [Word error rate of the Indian languages](docs/error-rate.md) | Where the errors came from, the letter model and number rules that lowered them, what was tried and dropped |
+| [When is a voice a new speaker?](docs/speaker-rules.md) | The rules for live speaker labels, "not sure yet", what an application sees, the measurements |
 | [English words in English letters](docs/english-words.md) | Writing "बेसिकली" as "basically": the setting, how a word is recognised, the measurements |
 | [Names and terms for a session](docs/custom-words.md) | Listing the words a session expects: the setting, how the search uses the list, what it gains and costs |
 | [A smaller IndicConformer](docs/compact-model.md) | The compact copy with 8-bit weights: how it is made and used, memory, speed, error rate, what was not measured |

@@ -141,15 +141,16 @@ pub enum Event {
         /// Top language-identification candidates: (code, probability).
         language_probabilities: Vec<(String, f32)>,
         words: Vec<Word>,
-        /// Majority speaker (with diarization).
+        /// Majority speaker (with diarization); null while it is not sure who this is. A
+        /// `speaker_revision` names the speaker as soon as it is.
         speaker: Option<String>,
-        /// The text split where the speaker changes (with diarization).
+        /// The text split where the speaker changes (empty without a speaker).
         parts: Vec<Part>,
         overlaps: Vec<Overlap>,
         /// Mic only: possibly the far end leaking into the mic (echo not yet verified).
         echo_unverified: bool,
     },
-    /// Re-clustering changed the speakers of an already emitted final.
+    /// The speaker of an already emitted final is known now, or corrected.
     SpeakerRevision {
         source: SourceName,
         utterance: u64,

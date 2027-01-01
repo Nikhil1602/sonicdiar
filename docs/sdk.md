@@ -133,8 +133,8 @@ that source's timeline. Speakers are `S1`, `S2`, ... per source.
 | `level` | `source`, `rms_dbfs`, `peak_dbfs` | With `levels`. |
 | `speech` | `source`, `start`, `end` | A speech segment (voice activity detection). |
 | `partial` | `source`, `utterance`, `start`, `end`, `text`, `language` | Text so far of an utterance in progress. |
-| `final` | `source`, `utterance`, `start`, `end`, `text`, `language`, `language_probabilities`, `words` [{`start`,`end`,`text`}], `speaker`, `parts` [{`start`,`end`,`speaker`,`text`}], `overlaps` [{`start`,`end`,`speaker`}], `echo_unverified` | The final text of an utterance. `parts` splits it where the speaker changes; `overlaps` marks a second speaker talking at once. `text` is empty when nothing recognizable was said (it still replaces the partial). |
-| `speaker_revision` | `source`, `utterance`, `speaker`, `parts`, `overlaps` | Re-clustering changed the speakers of an earlier final. Update your display. |
+| `final` | `source`, `utterance`, `start`, `end`, `text`, `language`, `language_probabilities`, `words` [{`start`,`end`,`text`}], `speaker`, `parts` [{`start`,`end`,`speaker`,`text`}], `overlaps` [{`start`,`end`,`speaker`}], `echo_unverified` | The final text of an utterance. `parts` splits it where the speaker changes; `overlaps` marks a second speaker talking at once. `speaker` is null while it is not sure who speaks (`parts` and `overlaps` are then empty). `text` is empty when nothing recognizable was said (it still replaces the partial). |
+| `speaker_revision` | `source`, `utterance`, `speaker`, `parts`, `overlaps` | The speaker of an earlier final is known now, or corrected. Update your display. |
 | `bleed_removed` | `source`, `utterance`, `start`, `end`, `text` | A mic utterance recognized as the other side leaking into the mic; not a final. |
 | `transcription_skipped` | `source`, `utterance`, `start`, `end`, `reason` | An utterance that could not be transcribed. |
 | `audio_dropped` | `source`, `frames` | The disk stalled longer than the in-memory buffer (30 s). |
@@ -202,8 +202,10 @@ Starting a session loads the speech models, which can take a few seconds.
   12 threads), `small` runs at 0.35× real time with the shortened encoder windows. The large
   models stay 2–3× slower than real time, so their transcripts fall behind and `stop` waits
   for the backlog. Measurements: [asr-speed.md](asr-speed.md).
-- **Diarization** labels are refined by re-clustering (`speaker_revision`); the first label
-  of an utterance can change.
+- **Diarization** labels are refined as more speech comes in (`speaker_revision`); the first
+  label of an utterance can change. A new voice has no label until about 4 s of its speech
+  have been heard, and a person who says less than that in a whole session may never get one.
+  The rules and measurements: [speaker-rules.md](speaker-rules.md).
 - **macOS 13–14.1:** system audio is not available; the microphone is.
 - See the milestone reports in `docs/` for measured accuracy and the open items per platform.
 
@@ -247,7 +249,7 @@ cargo run --release -p sonicdiar-ui -- --models models
 - **Live transcript:**
   - Both sources are merged on one timeline and grouped into turns per speaker ("Mic · S1", "System · S2"). Click a name to rename the speaker.
   - Partial text is shown in grey until its final arrives.
-  - Speaker revisions relabel earlier turns.
+  - Speaker revisions relabel earlier turns. "Mic · not sure who" means too little speech so far to tell the voice.
   - Pauses are marked in the transcript.
   - After stop, a summary shows whether anything was dropped and where the recording (journal) is.
   - Search (press `/`), Copy, and Save as a text file or as every event in JSON.

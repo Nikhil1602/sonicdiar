@@ -114,11 +114,11 @@ pub enum Output {
         /// Word timings, absolute like `segments` (empty if the engine gives none).
         words: Vec<Segment>,
         echo_unverified: bool,
-        /// Speaker id within this source (diarization), if a speaker tracker is set. Later
-        /// re-clustering may change it ([`crate::runner::AsrEvent::SpeakerRevision`]).
+        /// Speaker id within this source (diarization), if a speaker tracker is set and sure
+        /// who this is. [`crate::runner::AsrEvent::SpeakerRevision`] gives or changes it later.
         speaker: Option<u32>,
         /// The text split where the speaker changes (one part when it does not; empty
-        /// without a speaker tracker).
+        /// without a speaker).
         parts: Vec<crate::speakers::SpeakerPart>,
         /// Where a second speaker talks at the same time (needs overlap detection).
         overlaps: Vec<crate::speakers::SpeakerSpan>,

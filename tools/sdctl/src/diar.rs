@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use sd_diar::cluster::min_cluster_size;
-use sd_diar::der::{DerResult, Turn, der, read_rttm, write_rttm};
+use sd_diar::der::{DerResult, Turn, assign_max, der, read_rttm, write_rttm};
 use sd_diar::embed::Embedder;
 use sd_diar::pipeline::{DiarConfig, dendrogram, embed_regions, turns};
 
@@ -26,14 +26,20 @@ pub struct OnlineArgs {
     model: PathBuf,
     #[arg(long, default_value = "bench/data/ami")]
     data: PathBuf,
-    /// Distance for joining an existing speaker live.
-    #[arg(long, value_delimiter = ',', default_value = "0.9,1.0,1.1")]
+    /// Distance for being a known speaker live.
+    #[arg(long, value_delimiter = ',', default_value = "1.0")]
     assign: Vec<f32>,
+    /// Extra distance allowed to speech under 3 s.
+    #[arg(long, default_value_t = 0.35)]
+    short_slack: f32,
+    /// Seconds of agreeing speech that make a new speaker (0: one utterance is enough).
+    #[arg(long, default_value_t = 4.0)]
+    confirm: f32,
     /// Re-clustering interval (seconds of audio).
     #[arg(long, default_value_t = 60.0)]
     recluster_every: f32,
     /// Small clusters are absorbed only into a large cluster closer than this (inf = always).
-    #[arg(long, default_value_t = f32::INFINITY)]
+    #[arg(long, default_value_t = 1.2)]
     absorb_max: f32,
     /// Utterances longer than this are split (the streaming ASR splits at 28 s).
     #[arg(long, default_value_t = 28.0)]
@@ -297,6 +303,100 @@ fn eval(a: EvalArgs) -> CliResult {
     Ok(ExitCode::SUCCESS)
 }
 
+/// Whole utterances spoken by one person (over 80% of their reference speech): is the label
+/// that person's? Each person's own id is the one that fits their utterances best.
+#[derive(Default, Clone, Copy)]
+struct Sentences {
+    /// Right, wrong and not sure: of all, and of those under 1 s.
+    all: [usize; 3],
+    short: [usize; 3],
+    /// A person's next utterance: under the same id as their last, or another.
+    same: usize,
+    other: usize,
+}
+
+impl Sentences {
+    fn add(
+        &mut self,
+        reference: &[Turn],
+        utts: &[(u64, u64)],
+        labels: &std::collections::HashMap<u64, Option<u32>>,
+    ) {
+        let mut people: Vec<&str> = reference.iter().map(|t| t.speaker.as_str()).collect();
+        people.sort_unstable();
+        people.dedup();
+        // (person, seconds of their speech, under 1 s, label)
+        let clear: Vec<(usize, f64, bool, Option<u32>)> = utts
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &(s, e))| {
+                let (s, e) = (s as f64 / 16_000.0, e as f64 / 16_000.0);
+                let mut speech = vec![0.0f64; people.len()];
+                for t in reference {
+                    let p = people.binary_search(&t.speaker.as_str()).ok()?;
+                    speech[p] += (t.end.min(e) - t.start.max(s)).max(0.0);
+                }
+                let total: f64 = speech.iter().sum();
+                let (p, &most) = speech
+                    .iter()
+                    .enumerate()
+                    .max_by(|a, b| a.1.total_cmp(b.1))?;
+                (most > 0.8 * total).then_some((p, most, e - s < 1.0, labels[&(i as u64)]))
+            })
+            .collect();
+        let mut ids: Vec<u32> = clear.iter().filter_map(|c| c.3).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        let mut w = vec![vec![0.0f64; ids.len()]; people.len()];
+        for &(p, secs, _, id) in &clear {
+            if let Some(j) = id.and_then(|id| ids.binary_search(&id).ok()) {
+                w[p][j] += secs;
+            }
+        }
+        let own = assign_max(&w);
+        let mut last: Vec<Option<u32>> = vec![None; people.len()];
+        for (p, _, short, id) in clear {
+            let outcome = match id {
+                Some(id) if own[p].is_some_and(|j| ids[j] == id) => 0,
+                Some(_) => 1,
+                None => 2,
+            };
+            self.all[outcome] += 1;
+            self.short[outcome] += usize::from(short);
+            if id.is_some() {
+                match last[p] {
+                    Some(_) if last[p] == id => self.same += 1,
+                    Some(_) => self.other += 1,
+                    None => {}
+                }
+                last[p] = id;
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for Sentences {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let shares = |v: [usize; 3]| {
+            let n: usize = v.iter().sum();
+            let pct = |x: usize| 100.0 * x as f64 / n.max(1) as f64;
+            format!(
+                "{:.1}% right, {:.1}% wrong, {:.1}% not sure (of {n})",
+                pct(v[0]),
+                pct(v[1]),
+                pct(v[2])
+            )
+        };
+        write!(
+            f,
+            "{}; under 1 s {}; a person's next named sentence has the same id {:.1}% of the time",
+            shares(self.all),
+            shares(self.short),
+            100.0 * self.same as f64 / (self.same + self.other).max(1) as f64,
+        )
+    }
+}
+
 fn online_eval(a: OnlineArgs) -> CliResult {
     use sd_diar::online::{OnlineConfig, OnlineDiarizer};
     use std::collections::HashMap;
@@ -337,6 +437,8 @@ fn online_eval(a: OnlineArgs) -> CliResult {
     for &assign in &a.assign {
         let cfg = OnlineConfig {
             assign_threshold: assign,
+            short_slack: a.short_slack,
+            confirm_s: a.confirm,
             recluster_every_s: a.recluster_every,
             absorb_max: a.absorb_max,
             ..Default::default()
@@ -349,6 +451,7 @@ fn online_eval(a: OnlineArgs) -> CliResult {
         let (mut finals_split, mut finals_n) = (0usize, 0usize);
         let (mut relabelled, mut speech) = (0.0f64, 0.0f64);
         let mut revisions = 0usize;
+        let (mut live, mut end) = (Sentences::default(), Sentences::default());
         let t = Instant::now();
         let mut audio = 0.0;
         for m in &meetings {
@@ -369,7 +472,7 @@ fn online_eval(a: OnlineArgs) -> CliResult {
             if let Some(seg) = &segmenter {
                 dia = dia.with_segmentation(seg.clone());
             }
-            let mut first: HashMap<u64, u32> = HashMap::new();
+            let mut first: HashMap<u64, Option<u32>> = HashMap::new();
             for (i, &(s, e)) in utts.iter().enumerate() {
                 let end = (e as usize).min(pcm.len());
                 let (spk, rev) = dia.add(i as u64, s, &pcm[s as usize..end])?;
@@ -377,14 +480,18 @@ fn online_eval(a: OnlineArgs) -> CliResult {
                 revisions += rev.len();
             }
             revisions += dia.recluster().len();
-            let finals: HashMap<u64, u32> = dia.speakers().into_iter().collect();
-            let to_turns = |labels: &HashMap<u64, u32>| -> Vec<Turn> {
+            let finals: HashMap<u64, Option<u32>> = dia.speakers().into_iter().collect();
+            live.add(&reference, &utts, &first);
+            end.add(&reference, &utts, &finals);
+            let to_turns = |labels: &HashMap<u64, Option<u32>>| -> Vec<Turn> {
                 utts.iter()
                     .enumerate()
-                    .map(|(i, &(s, e))| Turn {
-                        start: s as f64 / 16_000.0,
-                        end: e as f64 / 16_000.0,
-                        speaker: format!("spk{}", labels[&(i as u64)]),
+                    .filter_map(|(i, &(s, e))| {
+                        labels[&(i as u64)].map(|spk| Turn {
+                            start: s as f64 / 16_000.0,
+                            end: e as f64 / 16_000.0,
+                            speaker: format!("spk{spk}"),
+                        })
                     })
                     .collect()
             };
@@ -451,7 +558,7 @@ fn online_eval(a: OnlineArgs) -> CliResult {
                             .collect()
                     };
                     let info = SpeakerInfo {
-                        speaker: Some(u.speaker),
+                        speaker: u.speaker,
                         turns: spans(&u.turns),
                         overlaps: spans(&u.overlaps),
                     };
@@ -468,7 +575,7 @@ fn online_eval(a: OnlineArgs) -> CliResult {
                         end: b as f64 / 16_000.0,
                         speaker: format!("spk{spk}"),
                     };
-                    hyp_utt.push(turn(s, e, u.speaker));
+                    hyp_utt.extend(u.speaker.map(|spk| turn(s, e, spk)));
                     for p in &parts {
                         hyp.push(turn(p.start, p.end, p.speaker));
                     }
@@ -483,16 +590,19 @@ fn online_eval(a: OnlineArgs) -> CliResult {
             for (i, &(s, e)) in utts.iter().enumerate() {
                 let dur = (e - s) as f64 / 16_000.0;
                 speech += dur;
-                if first[&(i as u64)] != finals[&(i as u64)] {
+                let (a, b) = (first[&(i as u64)], finals[&(i as u64)]);
+                if a.is_some() && a != b {
                     relabelled += dur;
                 }
             }
             let n_first = first
                 .values()
+                .flatten()
                 .collect::<std::collections::HashSet<_>>()
                 .len();
             let n_final = finals
                 .values()
+                .flatten()
                 .collect::<std::collections::HashSet<_>>()
                 .len();
             println!(
@@ -521,6 +631,9 @@ fn online_eval(a: OnlineArgs) -> CliResult {
             100.0 * win_final_total.der(),
             100.0 * win_final_total.confusion / win_final_total.total,
         );
+        for (when, s) in [("as emitted", live), ("after re-clustering", end)] {
+            println!("            sentences of one clear speaker, {when}: {s}");
+        }
         let parts = |d: &DerResult| {
             format!(
                 "{:.1}% (miss {:.1}, false alarm {:.1}, confusion {:.1})",

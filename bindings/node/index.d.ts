@@ -88,6 +88,7 @@ export type Event =
       language: string;
       language_probabilities: [string, number][];
       words: Word[];
+      /** null without diarization, and while it is not sure who speaks (`speaker_revision` names them). */
       speaker: string | null;
       parts: Part[];
       overlaps: Overlap[];
