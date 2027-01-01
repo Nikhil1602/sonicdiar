@@ -8,7 +8,7 @@
 //! use std::time::Duration;
 //! use sonicdiar::{Config, Event, Session, models};
 //!
-//! // Once: the voice-activity model and this platform's ONNX Runtime (about 50 MB).
+//! // Once: the voice-activity model and this platform's ONNX Runtime (13 to 84 MB).
 //! models::fetch("models".as_ref(), "core", None, &mut |_| {})?;
 //! let mut cfg = Config::default();
 //! cfg.transcription = None; // or Some(Default::default()) after fetching group "asr"

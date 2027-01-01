@@ -7,7 +7,7 @@ languages and speaker labels. Prebuilt for win32-x64, linux-x64, darwin-arm64 an
 ```js
 const sd = require('sonicdiar');
 
-await sd.fetchModels('models', 'core');                 // once (~50 MB)
+await sd.fetchModels('models', 'core');                 // once (13-84 MB)
 await sd.fetchModels('models', 'asr', 'auto');           // the Whisper model for this PC (260-570 MB)
 
 const session = new sd.Session({ transcription: {} });

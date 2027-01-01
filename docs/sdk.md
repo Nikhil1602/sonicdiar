@@ -6,6 +6,9 @@ streams. Optionally it cancels the echo of the speakers in the microphone, detec
 transcribes it live in 15 languages and labels who spoke. Everything runs locally; nothing is
 sent anywhere.
 
+New here? The [installation guide](installation.md) goes step by step, and the
+[glossary](glossary.md) explains the technical words.
+
 The same API exists in four languages. Rust is the native one. C, Python and Node.js wrap it
 and exchange the same configuration and events as JSON.
 
@@ -44,7 +47,7 @@ the live transcript labelled by speaker. See [§9](#9-the-test-page-sonicdiar-ui
 ```python
 import sonicdiar as sd
 
-sd.fetch_models("models", "core")                         # once: voice detection (~50 MB)
+sd.fetch_models("models", "core")                         # once: voice detection (13-84 MB)
 sd.fetch_models("models", only="auto")                    # the Whisper model for this PC (260-570 MB)
 
 config = {"transcription": {}}
@@ -176,7 +179,7 @@ compiled into the library, so a tampered or partial download is never used.
 
 | Group | Contents | Size | Licence |
 |---|---|---|---|
-| `core` | Silero VAD + this platform's ONNX Runtime | ~50 MB | MIT |
+| `core` | Silero VAD + this platform's ONNX Runtime | 13–84 MB, depending on the system | MIT |
 | `asr` | Whisper models. Pick one with `only`: `"auto"` is the one that suits this PC, which `list_models` marks as `recommended` (`whisper-small-q8` or `whisper-large-v3-turbo-q5`) | 0.3–1.6 GB each | MIT |
 | `diar` | WeSpeaker ResNet34 (speaker embeddings) + pyannote segmentation-3.0 | ~33 MB | CC BY 4.0 (attribution: WeSpeaker / VoxCeleb), MIT |
 | `indic` | IndicConformer (11 Indian languages) | 2.5 GB | MIT; gated on Hugging Face: needs a token (`HF_TOKEN`) |
@@ -198,7 +201,7 @@ Starting a session loads the speech models, which can take a few seconds.
 | Microphone | WASAPI | Core Audio | PulseAudio API (PulseAudio or PipeWire) |
 | System audio | WASAPI loopback | Core Audio process tap, **macOS 14.2+** | monitor of the output device |
 | Permissions | microphone privacy setting | **Microphone** and **System Audio Recording** prompts (granted to the app, or to Terminal for scripts) | none |
-| Validated on | real hardware | CI on macOS 14/15 (virtual devices); real Macs pending | CI on PulseAudio and PipeWire (virtual devices); real hardware pending |
+| Validated on | real hardware | CI on macOS 14/15 (virtual devices); one MacBook Air, 60 s from both sources ([report](m7-report.md#8-first-real-mac-a-testers-macbook-air-2026-10-15)) | CI on PulseAudio and PipeWire (virtual devices); real hardware pending |
 
 - **Electron on macOS:** add `NSMicrophoneUsageDescription` and `NSAudioCaptureUsageDescription` to the app's `Info.plist`; otherwise macOS refuses the prompts.
 - **Linux packaging:** the library loads the system's `libpulse.so.0` (present on every desktop). Flatpak needs `--socket=pulseaudio`. The Python wheel is tagged `linux_x86_64`, not manylinux, because it depends on that system library.
