@@ -16,18 +16,19 @@ jobs:
     env:
       # Runs on macOS 12+ (system audio itself needs 14.2); applies to rustc and CMake.
       MACOSX_DEPLOYMENT_TARGET: "12.0"
+      # whisper.cpp for any Mac, not for the build machine's processor.
+      GGML_NATIVE: "OFF"
     steps:
       - uses: actions/checkout@v4
       - run: rustup show active-toolchain
       - uses: Swatinem/rust-cache@v2
         with:
           key: mac-check
+          env-vars: GGML
       - name: build sdctl (Apple silicon)
         run: cargo build --release --locked -p sdctl
       - name: build sdctl (Intel)
         env:
-          # whisper.cpp for any Intel Mac (not the build machine's CPU), cross-compiled.
-          GGML_NATIVE: "OFF"
           CMAKE_OSX_ARCHITECTURES: x86_64
         run: |
           rustup target add x86_64-apple-darwin

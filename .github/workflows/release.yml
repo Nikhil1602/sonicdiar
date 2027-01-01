@@ -121,7 +121,8 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = macOS ]; then
             rustup target add x86_64-apple-darwin
-            cargo build --release --locked -p sonicdiar-ffi -p sonicdiar-node
+            # Portable CPU features here too: an older Mac may lack those of the build machine.
+            GGML_NATIVE=OFF cargo build --release --locked -p sonicdiar-ffi -p sonicdiar-node
             GGML_NATIVE=OFF CMAKE_OSX_ARCHITECTURES=x86_64 \
               cargo build --release --locked -p sonicdiar-ffi -p sonicdiar-node \
               --target x86_64-apple-darwin

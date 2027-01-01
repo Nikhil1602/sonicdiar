@@ -11,6 +11,14 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
+  # Whisper for any x86-64 processor with AVX2, as in the releases. By default whisper.cpp is
+  # compiled for the processor of the machine that builds it, and the cache then carries it to
+  # runners with other processors. That is probably why run 104 died of an illegal instruction:
+  # it took Whisper from the cache, and the one test that starts whisper.cpp never finished. The
+  # instruction itself was not found.
+  # rust-cache has to be told that the variable matters (env-vars below): whisper-rs-sys is not
+  # rebuilt when it changes.
+  GGML_NATIVE: "OFF"
 
 jobs:
   test:
@@ -25,6 +33,8 @@ jobs:
       # rust-toolchain.toml pins the toolchain; rustup installs it on first use.
       - run: rustup show active-toolchain
       - uses: Swatinem/rust-cache@v2
+        with:
+          env-vars: GGML
       - name: whisper.cpp build environment (Windows)
         if: runner.os == 'Windows'
         shell: bash
@@ -50,7 +60,18 @@ jobs:
           set +e
           cargo test --workspace --locked 2>&1 | tee test.log
           status=${PIPESTATUS[0]}
-          grep -E "panicked at|^test .* FAILED|^error(\[|:)|left:|right:" test.log | head -40 | while IFS= read -r line; do echo "::error::$line"; done
+          # Without the colours, which would hide the start of a line. A test program that dies
+          # has no "panicked at": cargo then names the program and how it ended.
+          sed $'s/\x1b\\[[0-9;]*m//g' test.log | grep -E "panicked at|^test .* FAILED|^error(\[|:)|left:|right:|process didn't exit successfully" | head -40 | while IFS= read -r line; do echo "::error::$line"; done
+          # Runners have different processors; an illegal instruction (exit code 132) depends on it.
+          if [ $status -ne 0 ]; then
+            case "$RUNNER_OS" in
+              Windows) cpu=$(powershell -NoProfile -Command "(Get-CimInstance Win32_Processor).Name") ;;
+              macOS) cpu=$(sysctl -n machdep.cpu.brand_string) ;;
+              *) cpu=$(sed -n 's/^model name[^:]*: //p' /proc/cpuinfo | head -1) ;;
+            esac
+            echo "::error::processor: $cpu"
+          fi
           exit $status
       - name: no-loss simulation (5 min of audio at 60x, with a 3 s journal stall)
         shell: bash
@@ -83,6 +104,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: linux-audio
+          env-vars: GGML
       - name: sound server
         run: |
           sudo apt-get update
@@ -144,6 +166,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: mac-audio
+          env-vars: GGML
       - name: end to end
         shell: bash
         env:
@@ -180,6 +203,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: sdk
+          env-vars: GGML
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
